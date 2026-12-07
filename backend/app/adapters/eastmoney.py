@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -41,6 +42,24 @@ from .base import Capability, FetchContext, SourceAdapter
 logger = logging.getLogger(__name__)
 
 SUGGEST_TOKEN = "D43BF722C8E33BDC906FB84D85E326E8"
+
+# 行情主机：push2* 对并发与连接复用非常敏感，经常直接断开连接，
+# 因此单只行情 / 日线都按「多主机轮换 + 主机级熔断」访问，失败后尽快交给备用数据源。
+QUOTE_HOSTS = (
+    "https://push2.eastmoney.com",
+    "https://82.push2.eastmoney.com",
+    "https://push2delay.eastmoney.com",
+)
+KLINE_HOSTS = (
+    "https://push2his.eastmoney.com",
+    "https://push2.eastmoney.com",
+)
+# 某个行情主机连续失败后的冷却时间（秒），冷却期内直接跳过该主机
+HOST_COOLDOWN = 90.0
+# 行情接口单主机重试次数（多主机轮换，不需要在单主机上死磕）
+QUOTE_ATTEMPTS = 1
+# 行情主机超时（秒）：上游要么秒回要么直接断开，不需要等 20 秒
+QUOTE_TIMEOUT = 8.0
 
 # 行情字段：值都按 10**f59 缩放
 QUOTE_FIELDS = (
@@ -166,6 +185,8 @@ class EastmoneyAdapter(SourceAdapter):
         self._semaphore = asyncio.Semaphore(2)
         # push2* 行情主机在并发请求下必定断开连接，必须串行访问
         self._quote_lock = asyncio.Lock()
+        # 主机级熔断：{主机: 冷却截止时间戳}
+        self._host_cooldown: dict[str, float] = {}
 
     # ------------------------------------------------------------------ 基础设施
 
@@ -176,14 +197,14 @@ class EastmoneyAdapter(SourceAdapter):
             keepalive_expiry=15.0 if keepalive else 0.0,
         )
         return httpx.AsyncClient(
-            timeout=settings.EM_TIMEOUT,
+            timeout=QUOTE_TIMEOUT if not keepalive else settings.EM_TIMEOUT,
             headers={"User-Agent": settings.USER_AGENT},
             follow_redirects=True,
             limits=limits,
         )
 
     async def _get_client(self, url: str = "") -> httpx.AsyncClient:
-        if url.startswith((settings.EM_BASE_URL, settings.EM_HIS_URL)):
+        if "push2" in url:
             if self._quote_client is None:
                 self._quote_client = self._new_client(keepalive=False)
             return self._quote_client
@@ -198,19 +219,30 @@ class EastmoneyAdapter(SourceAdapter):
                 await client.aclose()
                 setattr(self, name, None)
 
+    def _host_available(self, host: str) -> bool:
+        """该主机是否不在熔断冷却期内。"""
+        return self._host_cooldown.get(host, 0.0) <= time.monotonic()
+
+    def _mark_host_failed(self, host: str) -> None:
+        self._host_cooldown[host] = time.monotonic() + HOST_COOLDOWN
+        logger.warning("行情主机 %s 熔断 %.0f 秒", host, HOST_COOLDOWN)
+
+    def _mark_host_ok(self, host: str) -> None:
+        self._host_cooldown.pop(host, None)
+
     async def _request(
-        self, url: str, params: dict[str, Any], referer: str = ""
+        self, url: str, params: dict[str, Any], referer: str = "", attempts: int = 5
     ) -> httpx.Response:
         """带限流与重试的 GET。
 
         上游在并发较高或复用连接时会直接断开连接（``Server disconnected``），
-        这里做最多 5 次退避重试，单次失败不影响其它模块。
+        这里做最多 ``attempts`` 次退避重试，单次失败不影响其它模块。
         """
         client = await self._get_client(url)
         headers = {"Referer": referer} if referer else None
-        is_quote = url.startswith((settings.EM_BASE_URL, settings.EM_HIS_URL))
+        is_quote = "push2" in url
         last_error: Exception | None = None
-        for attempt in range(5):
+        for attempt in range(attempts):
             try:
                 if is_quote:
                     # 行情主机串行，避免被上游判定为异常并发而断开
@@ -224,14 +256,14 @@ class EastmoneyAdapter(SourceAdapter):
                 return resp
             except (httpx.TransportError, httpx.HTTPStatusError) as exc:
                 last_error = exc
-                if attempt < 4:
+                if attempt < attempts - 1:
                     await asyncio.sleep(0.5 * (attempt + 1))
         raise last_error if last_error else RuntimeError("请求失败")
 
     async def _get_json(
-        self, url: str, params: dict[str, Any], referer: str = ""
+        self, url: str, params: dict[str, Any], referer: str = "", attempts: int = 5
     ) -> dict[str, Any]:
-        resp = await self._request(url, params, referer)
+        resp = await self._request(url, params, referer, attempts)
         text = resp.text.strip()
         # 部分接口返回 jsonp 包裹
         if text.startswith("(") or "callback" in text[:30]:
@@ -244,6 +276,35 @@ class EastmoneyAdapter(SourceAdapter):
     ) -> str:
         resp = await self._request(url, params or {}, referer)
         return resp.text
+
+    async def _quote_json(
+        self,
+        path: str,
+        params: dict[str, Any],
+        hosts: tuple[str, ...],
+        referer: str = "https://quote.eastmoney.com/",
+    ) -> dict[str, Any]:
+        """行情接口专用：多主机轮换 + 主机级熔断。
+
+        全部主机都不可用时立刻抛错，让 Registry 尽快用备用数据源按模块补齐，
+        而不是在这里把时间耗在重试上。
+        """
+        errors: list[str] = []
+        for host in hosts:
+            if not self._host_available(host):
+                errors.append(f"{host} 熔断中")
+                continue
+            try:
+                data = await self._get_json(f"{host}{path}", params, referer, QUOTE_ATTEMPTS)
+            except Exception as exc:  # noqa: BLE001
+                self._mark_host_failed(host)
+                errors.append(f"{host}：{exc}")
+                continue
+            self._mark_host_ok(host)
+            return data
+        if len(errors) == 1:
+            raise RuntimeError(f"行情主机不可用：{errors[0]}")
+        raise RuntimeError(f"行情主机不可用（{len(errors)} 个主机均失败）")
 
     async def _report_data(
         self, report_name: str, columns: str, filter_expr: str, page_size: int
@@ -344,27 +405,27 @@ class EastmoneyAdapter(SourceAdapter):
 
     async def _fetch_stock(self, ctx: FetchContext, bundle: DatasetBundle) -> None:
         code = ctx.code
-        tasks = {
-            "quote": self._fetch_quote(code),
-            "kline": self._fetch_kline(code),
-            "indicators": self._fetch_indicators(code, ctx.periods),
-            "balance": self._fetch_statement(
+        builders = {
+            "quote": lambda: self._fetch_quote(code),
+            "kline": lambda: self._fetch_kline(code),
+            "indicators": lambda: self._fetch_indicators(code, ctx.periods),
+            "balance": lambda: self._fetch_statement(
                 "RPT_DMSK_FN_BALANCE", BALANCE_COLUMNS, code, ctx.periods
             ),
-            "income": self._fetch_statement(
+            "income": lambda: self._fetch_statement(
                 "RPT_DMSK_FN_INCOME", INCOME_COLUMNS, code, ctx.periods
             ),
-            "cashflow": self._fetch_statement(
+            "cashflow": lambda: self._fetch_statement(
                 "RPT_DMSK_FN_CASHFLOW", CASHFLOW_COLUMNS, code, ctx.periods
             ),
-            "reports": self._fetch_reports(code),
-            "news": self._fetch_news(code, bundle.name),
+            "reports": lambda: self._fetch_reports(code),
+            "news": lambda: self._fetch_news(code, bundle.name),
         }
-        wanted = set(ctx.datasets) or set(tasks)
+        wanted = set(ctx.datasets) or set(builders)
+        keys = [k for k in builders if k in wanted]
         results = await asyncio.gather(
-            *[tasks[k] for k in tasks if k in wanted], return_exceptions=True
+            *[builders[k]() for k in keys], return_exceptions=True
         )
-        keys = [k for k in tasks if k in wanted]
         for key, result in zip(keys, results):
             if isinstance(result, Exception):
                 logger.warning("模块 %s 拉取失败：%s", key, result)
@@ -387,15 +448,15 @@ class EastmoneyAdapter(SourceAdapter):
 
     async def _fetch_fund(self, ctx: FetchContext, bundle: DatasetBundle) -> None:
         code = ctx.code
-        tasks = {
-            "fund_profile": self._fetch_fund_profile(code),
-            "fund_nav": self._fetch_fund_nav(code),
-            "fund_holdings": self._fetch_fund_holdings(code),
-            "news": self._fetch_news(code, ""),
+        builders = {
+            "fund_profile": lambda: self._fetch_fund_profile(code),
+            "fund_nav": lambda: self._fetch_fund_nav(code),
+            "fund_holdings": lambda: self._fetch_fund_holdings(code),
+            "news": lambda: self._fetch_news(code, ""),
         }
-        wanted = set(ctx.datasets) or set(tasks)
-        keys = [k for k in tasks if k in wanted]
-        results = await asyncio.gather(*[tasks[k] for k in keys], return_exceptions=True)
+        wanted = set(ctx.datasets) or set(builders)
+        keys = [k for k in builders if k in wanted]
+        results = await asyncio.gather(*[builders[k]() for k in keys], return_exceptions=True)
         for key, result in zip(keys, results):
             if isinstance(result, Exception):
                 logger.warning("模块 %s 拉取失败：%s", key, result)
@@ -422,10 +483,10 @@ class EastmoneyAdapter(SourceAdapter):
     # ------------------------------------------------------------------ 行情
 
     async def _fetch_quote(self, code: str) -> Quote | None:
-        data = await self._get_json(
-            f"{settings.EM_BASE_URL}/api/qt/stock/get",
+        data = await self._quote_json(
+            "/api/qt/stock/get",
             {"secid": secid_of(code), "fields": QUOTE_FIELDS},
-            referer="https://quote.eastmoney.com/",
+            QUOTE_HOSTS,
         )
         raw = data.get("data")
         if not raw:
@@ -459,8 +520,8 @@ class EastmoneyAdapter(SourceAdapter):
         )
 
     async def _fetch_kline(self, code: str, limit: int = 250) -> list[KlinePoint]:
-        data = await self._get_json(
-            f"{settings.EM_HIS_URL}/api/qt/stock/kline/get",
+        data = await self._quote_json(
+            "/api/qt/stock/kline/get",
             {
                 "secid": secid_of(code),
                 "fields1": "f1,f2,f3,f4,f5,f6",
@@ -470,7 +531,7 @@ class EastmoneyAdapter(SourceAdapter):
                 "end": "20500101",
                 "lmt": limit,
             },
-            referer="https://quote.eastmoney.com/",
+            KLINE_HOSTS,
         )
         payload = data.get("data") or {}
         points: list[KlinePoint] = []
@@ -648,7 +709,7 @@ class EastmoneyAdapter(SourceAdapter):
         push2 行情主机限流严重（并发或高频会直接断开连接），这里串行 + 多主机重试，
         单页失败不阻断整体流程。
         """
-        hosts = [settings.EM_BASE_URL, "https://82.push2.eastmoney.com", "https://push2delay.eastmoney.com"]
+        hosts = list(QUOTE_HOSTS)
         rows: list[dict[str, Any]] = []
         for page in range(1, pages + 1):
             params = {
@@ -665,16 +726,21 @@ class EastmoneyAdapter(SourceAdapter):
             diff: list[dict[str, Any]] = []
             for attempt in range(6):
                 host = hosts[attempt % len(hosts)]
+                if not self._host_available(host):
+                    continue
                 try:
                     data = await self._get_json(
                         f"{host}/api/qt/clist/get",
                         params,
                         referer="https://quote.eastmoney.com/",
+                        attempts=QUOTE_ATTEMPTS,
                     )
                 except Exception as exc:  # noqa: BLE001
+                    self._mark_host_failed(host)
                     logger.debug("行情列表第 %s 页第 %s 次失败：%s", page, attempt + 1, exc)
                     await asyncio.sleep(0.6 * (attempt + 1))
                     continue
+                self._mark_host_ok(host)
                 diff = (data.get("data") or {}).get("diff") or []
                 if diff:
                     break

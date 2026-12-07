@@ -5,7 +5,7 @@ import logging
 from typing import Any
 
 from ..adapters.base import FetchContext
-from ..adapters.registry import registry
+from ..adapters.registry import _DATASET_LABELS, registry
 from ..core.config import settings
 from ..core.database import db_session, row_to_dict
 from ..models.schemas import (
@@ -83,10 +83,31 @@ def _module_count(bundle: DatasetBundle) -> int:
     )
 
 
+def _missing_modules(bundle: DatasetBundle, datasets: tuple[str, ...]) -> list[str]:
+    """缓存里缺失（拉取失败或已过期）的模块。"""
+    return [dataset for dataset in datasets if not getattr(bundle, dataset, None)]
+
+
+def _merge_modules(bundle: DatasetBundle, extra: DatasetBundle, datasets: list[str]) -> list[str]:
+    """把补采结果并入缓存包，返回实际补上的模块。"""
+    filled: list[str] = []
+    for dataset in datasets:
+        value = getattr(extra, dataset, None)
+        if not value:
+            continue
+        setattr(bundle, dataset, value)
+        bundle.module_sources[dataset] = extra.module_sources.get(
+            dataset, extra.source_name
+        )
+        filled.append(dataset)
+    return filled
+
+
 async def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
     """执行一次完整分析，返回给前端的响应体。"""
     code = req.code.strip()
     datasets = FUND_DATASETS if req.asset_type == "fund" else STOCK_DATASETS
+    periods = min(req.periods, settings.MAX_PERIODS)
     job_id = create_job(req.asset_type, code)
 
     bundle: DatasetBundle | None = None
@@ -98,14 +119,44 @@ async def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
         from_cache = bundle is not None
 
     try:
-        if bundle is None:
-            ctx = FetchContext(
-                asset_type=req.asset_type,
-                code=code,
-                periods=min(req.periods, settings.MAX_PERIODS),
-                datasets=datasets,
+        if bundle is not None:
+            # 缓存可能只包含部分模块（上次某些模块拉取失败，或该模块的快照已过期）。
+            # 直接返回残缺快照会让页面一直显示「暂无行情」，所以这里按模块补采。
+            missing = _missing_modules(bundle, datasets)
+            if missing:
+                logger.info("缓存缺少模块 %s，按模块补采", missing)
+                extra = await registry.collect(
+                    FetchContext(
+                        asset_type=req.asset_type,
+                        code=code,
+                        periods=periods,
+                        datasets=tuple(missing),
+                    )
+                )
+                filled = _merge_modules(bundle, extra, missing)
+                still_missing = [d for d in missing if d not in filled]
+                notes = [f"缓存缺少 {_DATASET_LABELS.get(d, d)}，已重新采集" for d in filled]
+                notes += [
+                    f"{_DATASET_LABELS.get(d, d)} 暂不可用" for d in still_missing
+                ]
+                notes += [note for note in extra.notes if note not in notes]
+                bundle.notes = notes
+                if not bundle.name and extra.name:
+                    bundle.name = extra.name
+                store.save_bundle(bundle)
+                if extra.news:
+                    store.upsert_news(extra.news, req.asset_type, code)
+                from_cache = False
+                cached_at = ""
+        else:
+            bundle = await registry.collect(
+                FetchContext(
+                    asset_type=req.asset_type,
+                    code=code,
+                    periods=periods,
+                    datasets=datasets,
+                )
             )
-            bundle = await registry.collect(ctx)
             store.save_bundle(bundle)
             if bundle.news:
                 store.upsert_news(bundle.news, req.asset_type, code)

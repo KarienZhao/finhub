@@ -178,6 +178,9 @@ class AdapterRegistry:
                 for dataset in filled:
                     bundle.module_sources[dataset] = adapter.capability.label
                 if filled:
+                    # 模块已经补上，就不要把主数据源的失败信息再展示给用户
+                    prefixes = tuple(f"{d} 模块拉取失败" for d in filled)
+                    bundle.notes = [n for n in bundle.notes if not n.startswith(prefixes)]
                     bundle.notes.append(
                         f"{'、'.join(_DATASET_LABELS.get(d, d) for d in filled)}"
                         f" 改用 {adapter.capability.label}"

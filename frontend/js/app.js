@@ -339,6 +339,13 @@
 
     // 榜单 / 政策 / 评估结果里的跳转按钮（事件委托）
     document.addEventListener('click', function (event) {
+      var refreshBtn = event.target.closest('[data-refresh]');
+      if (refreshBtn) {
+        var rcode = (state.data && state.data.code) || $('searchInput').value.trim();
+        var rasset = (state.data && state.data.asset_type) || state.assetType || 'stock';
+        if (rcode) analyze(rcode, rasset, true);
+        return;
+      }
       var analyzeBtn = event.target.closest('[data-analyze]');
       if (analyzeBtn) {
         var code = analyzeBtn.getAttribute('data-analyze');
@@ -646,9 +653,21 @@
       (sub ? '<div class="metric__sub">' + esc(sub) + '</div>' : '') + '</div>';
   }
 
+  // 模块缺失时的空状态：说明原因并提供「重新采集」按钮，避免只显示一个「暂无」
+  function moduleEmptyHtml(title, moduleKey) {
+    var notes = (state.data && state.data.notes) || [];
+    var reason = notes.filter(function (n) {
+      return n.indexOf(moduleKey) >= 0 || n.indexOf('行情') >= 0 || n.indexOf('K线') >= 0;
+    })[0];
+    return '<div class="empty"><strong>' + esc(title) + '</strong>' +
+      (reason ? '<p class="hint">' + esc(reason) + '</p>' : '') +
+      '<p class="hint">上游行情接口可能暂时不可用，可稍后重试。</p>' +
+      '<button class="btn btn--outline btn--sm" data-refresh="1">重新采集</button></div>';
+  }
+
   function renderQuote() {
     var q = state.data.bundle.quote;
-    if (!q) { $('quoteMetrics').innerHTML = '<div class="empty">暂无行情</div>'; return; }
+    if (!q) { $('quoteMetrics').innerHTML = moduleEmptyHtml('暂无行情', 'quote'); return; }
     $('quoteMetrics').innerHTML = [
       metricCard('最新价', fmtNum(q.price), '', q.change_pct >= 0 ? 'is-up' : 'is-down'),
       metricCard('涨跌幅', (q.change_pct >= 0 ? '+' : '') + fmtNum(q.change_pct) + '%', '振幅 ' + fmtNum(q.amplitude_pct) + '%', q.change_pct >= 0 ? 'is-up' : 'is-down'),
@@ -661,6 +680,10 @@
 
   function renderKline() {
     var points = state.data.bundle.kline || [];
+    if (!points.length) {
+      $('klineChart').innerHTML = moduleEmptyHtml('暂无行情数据', 'kline');
+      return;
+    }
     var slice = points.slice(-state.klineRange);
     Charts.candle($('klineChart'), { points: slice });
   }
@@ -668,6 +691,10 @@
   function renderSnapshot() {
     var a = state.data.analysis;
     var latest = a.latest || {};
+    if (!latest || latest.revenue == null) {
+      $('snapshotMetrics').innerHTML = moduleEmptyHtml('暂无关键财务快照', 'indicators');
+      return;
+    }
     $('snapshotMetrics').innerHTML = [
       metricCard('营业总收入', fmtMoney(latest.revenue), latest.period_label),
       metricCard('归母净利润', fmtMoney(latest.net_profit), '同比 ' + fmtPct(latest.profit_yoy)),
