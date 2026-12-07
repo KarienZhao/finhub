@@ -18,7 +18,16 @@
     klineRange: 120,
     navRange: 250,
     trend: 'revenue',
-    watchCache: []
+    watchCache: [],
+    picks: null,
+    picksLoading: null,
+    potentialKind: 'stocks',
+    classicKind: 'stocks',
+    policies: null,
+    policyFilter: 'all',
+    verdict: null,
+    verdictAsset: 'stock',
+    deepView: ''
   };
 
   var STATEMENT_TITLES = { income: '利润表', balance: '资产负债表', cashflow: '现金流量表' };
@@ -156,9 +165,22 @@
   // 支持 ?asset=stock&code=600519&view=stock-statements 直接打开某个标的的指定模块
   function applyDeepLink() {
     var params = new URLSearchParams(window.location.search);
+    var view = params.get('view') || '';
     var code = (params.get('code') || params.get('q') || '').trim();
-    if (!code) return;
+    if (!code) {
+      if (PICKS_VIEWS[view]) showView(view);
+      return;
+    }
     var asset = params.get('asset') === 'fund' ? 'fund' : 'stock';
+    // 买入评估视图：直接执行评估，不必先跑一遍完整研判
+    if (view === 'verdict') {
+      state.verdictAsset = asset;
+      markActive('verdictAssetTabs', 'data-asset', asset);
+      $('verdictInput').value = code;
+      showView('verdict');
+      runVerdict(code, asset);
+      return;
+    }
     state.deepView = params.get('view') || '';
     setAssetType(asset);
     $('searchInput').value = code;
@@ -280,6 +302,63 @@
     });
 
     $('btnSource').addEventListener('click', function () { showView('sources'); });
+
+    // 榜单：股票 / 基金切换
+    ['potential', 'classic'].forEach(function (group) {
+      $(group + 'Tabs').addEventListener('click', function (event) {
+        var btn = event.target.closest('[data-kind]');
+        if (!btn) return;
+        state[group + 'Kind'] = btn.getAttribute('data-kind');
+        markActive(group + 'Tabs', 'data-kind', state[group + 'Kind']);
+        renderPickList(group);
+      });
+    });
+
+    // 政策雷达筛选
+    $('policyTabs').addEventListener('click', function (event) {
+      var btn = event.target.closest('[data-filter]');
+      if (!btn) return;
+      state.policyFilter = btn.getAttribute('data-filter');
+      markActive('policyTabs', 'data-filter', state.policyFilter);
+      renderPolicies();
+    });
+
+    // 买入评估
+    $('verdictAssetTabs').addEventListener('click', function (event) {
+      var btn = event.target.closest('[data-asset]');
+      if (!btn) return;
+      state.verdictAsset = btn.getAttribute('data-asset');
+      markActive('verdictAssetTabs', 'data-asset', state.verdictAsset);
+    });
+    $('btnVerdict').addEventListener('click', function () {
+      runVerdict($('verdictInput').value.trim(), state.verdictAsset || 'stock');
+    });
+    $('verdictInput').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') runVerdict($('verdictInput').value.trim(), state.verdictAsset || 'stock');
+    });
+
+    // 榜单 / 政策 / 评估结果里的跳转按钮（事件委托）
+    document.addEventListener('click', function (event) {
+      var analyzeBtn = event.target.closest('[data-analyze]');
+      if (analyzeBtn) {
+        var code = analyzeBtn.getAttribute('data-analyze');
+        var asset = analyzeBtn.getAttribute('data-asset') || 'stock';
+        setAssetType(asset);
+        $('searchInput').value = code;
+        analyze(code, asset, false);
+        return;
+      }
+      var verdictBtn = event.target.closest('[data-verdict]');
+      if (verdictBtn) {
+        var vcode = verdictBtn.getAttribute('data-verdict');
+        var vasset = verdictBtn.getAttribute('data-asset') || 'stock';
+        state.verdictAsset = vasset;
+        markActive('verdictAssetTabs', 'data-asset', vasset);
+        $('verdictInput').value = vcode;
+        showView('verdict');
+        runVerdict(vcode, vasset);
+      }
+    });
 
     // 模块内 tab
     $('statementTabs').addEventListener('click', function (event) {
@@ -475,6 +554,11 @@
 
     if (name === 'watchlist') refreshWatchlist();
     if (name === 'sources') renderSources();
+    if (name === 'potential' || name === 'classic' || name === 'top') {
+      ensurePicks().catch(function () {});
+    }
+    if (name === 'policy') ensurePolicies().catch(function () {});
+    if (name === 'verdict') renderVerdictChips();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -934,6 +1018,398 @@
           '</div></div>';
       }).join('');
     }).catch(function (err) { toast(err.message, true); });
+  }
+
+
+  // ================================================================ 榜单 / 政策 / 买入评估
+
+  var PICKS_VIEWS = { potential: 1, classic: 1, top: 1, policy: 1, verdict: 1 };
+
+  function ensurePicks(force) {
+    if (state.picks && !force) return Promise.resolve(state.picks);
+    if (state.picksLoading) return state.picksLoading;
+    ['potentialList', 'classicList', 'topStocks', 'topFunds'].forEach(function (id) {
+      if ($(id)) $(id).innerHTML = '<div class="card"><div class="skeleton"></div><p class="hint">正在拉取全市场数据并计算榜单，首次约需 1 分钟…</p></div>';
+    });
+    state.picksLoading = api('/api/picks' + (force ? '?refresh=true' : '')).then(function (data) {
+      state.picks = data;
+      state.picksLoading = null;
+      renderPicks();
+      return data;
+    }).catch(function (err) {
+      state.picksLoading = null;
+      ['potentialList', 'classicList', 'topStocks', 'topFunds'].forEach(function (id) {
+        if ($(id)) $(id).innerHTML = '<div class="empty"><strong>榜单生成失败</strong>' + esc(err.message) + '</div>';
+      });
+      throw err;
+    });
+    return state.picksLoading;
+  }
+
+  function renderPicks() {
+    var data = state.picks;
+    if (!data) return;
+    var meta = $('picksMeta');
+    if (meta) {
+      meta.hidden = false;
+      meta.innerHTML = '样本池：股票 ' + data.universe.stocks + ' 只、基金 ' + data.universe.funds + ' 只；' +
+        '财报期 ' + esc(data.report_date || '—') + '；生成时间 ' + esc(data.generated_at) +
+        (data.from_cache ? '（缓存 ' + esc((data.cached_at || '').slice(11, 16)) + '）' : '') +
+        ' <button class="btn btn--outline btn--sm" id="btnPicksRefresh">重新计算</button>';
+      var btn = $('btnPicksRefresh');
+      if (btn) btn.addEventListener('click', function () { ensurePicks(true); });
+    }
+    renderPickList('potential');
+    renderPickList('classic');
+    renderTop();
+  }
+
+  function scoreBar(detail) {
+    var keys = Object.keys(detail || {});
+    if (!keys.length) return '';
+    return '<div class="scorebars">' + keys.map(function (k) {
+      var v = detail[k];
+      return '<div class="scorebar"><span>' + esc(k) + '</span>' +
+        '<i style="width:' + Math.max(2, Math.min(100, v)) + '%"></i><b>' + fmtNum(v, 0) + '</b></div>';
+    }).join('') + '</div>';
+  }
+
+  function reasonList(title, items, cls) {
+    if (!items || !items.length) return '';
+    return '<div class="reasons ' + (cls || '') + '"><h4>' + esc(title) + '</h4><ul>' +
+      items.map(function (text) { return '<li>' + esc(text) + '</li>'; }).join('') + '</ul></div>';
+  }
+
+  function stockPickCard(item) {
+    return '<div class="pick">' +
+      '<div class="pick__head">' +
+      '<span class="pick__rank">' + item.rank + '</span>' +
+      '<div class="pick__title"><h3>' + esc(item.name) + '<small>' + esc(item.code) + '</small></h3>' +
+      '<div class="pick__meta">' + esc(item.industry || '—') + ' · 现价 ' + fmtNum(item.price) +
+      ' · 市值 ' + (item.total_mv_yi == null ? '—' : item.total_mv_yi + ' 亿') + '</div></div>' +
+      '<div class="pick__score"><b>' + fmtNum(item.score, 1) + '</b><small>综合分</small></div>' +
+      '</div>' +
+      '<div class="pick__metrics">' +
+      '<span>ROE <b>' + fmtPct(item.roe, 1) + '</b></span>' +
+      '<span>营收同比 <b>' + colored(item.rev_yoy, fmtPct(item.rev_yoy, 1)) + '</b></span>' +
+      '<span>净利同比 <b>' + colored(item.profit_yoy, fmtPct(item.profit_yoy, 1)) + '</b></span>' +
+      '<span>PE <b>' + fmtNum(item.pe_ttm, 1) + '</b></span>' +
+      '<span>PB <b>' + fmtNum(item.pb) + '</b></span>' +
+      '<span>上市 <b>' + (item.list_years == null ? '—' : item.list_years + ' 年') + '</b></span>' +
+      '</div>' +
+      scoreBar(item.score_detail) +
+      reasonList('推荐原因', item.reasons, 'is-good') +
+      reasonList('风险提示', item.risks, 'is-risk') +
+      '<div class="pick__actions"><button class="btn btn--outline btn--sm" data-analyze="' + esc(item.code) + '" data-asset="stock">查看完整研判</button>' +
+      '<button class="btn btn--outline btn--sm" data-verdict="' + esc(item.code) + '" data-asset="stock">买入评估</button></div>' +
+      '</div>';
+  }
+
+  function fundPickCard(item) {
+    return '<div class="pick">' +
+      '<div class="pick__head">' +
+      '<span class="pick__rank">' + item.rank + '</span>' +
+      '<div class="pick__title"><h3>' + esc(item.name) + '<small>' + esc(item.code) + '</small></h3>' +
+      '<div class="pick__meta">净值 ' + fmtNum(item.nav, 4) + '（' + esc(item.nav_date || '—') + '）· 成立 ' +
+      (item.years == null ? '—' : item.years + ' 年') + '</div></div>' +
+      '<div class="pick__score"><b>' + fmtNum(item.score, 1) + '</b><small>综合分</small></div>' +
+      '</div>' +
+      '<div class="pick__metrics">' +
+      '<span>近1月 <b>' + colored(item.r1m, fmtPct(item.r1m, 1)) + '</b></span>' +
+      '<span>近3月 <b>' + colored(item.r3m, fmtPct(item.r3m, 1)) + '</b></span>' +
+      '<span>近6月 <b>' + colored(item.r6m, fmtPct(item.r6m, 1)) + '</b></span>' +
+      '<span>近1年 <b>' + colored(item.r1y, fmtPct(item.r1y, 1)) + '</b></span>' +
+      '<span>近3年 <b>' + colored(item.r3y, fmtPct(item.r3y, 1)) + '</b></span>' +
+      '<span>成立来 <b>' + colored(item.since, fmtPct(item.since, 1)) + '</b></span>' +
+      '</div>' +
+      scoreBar(item.score_detail) +
+      reasonList('推荐原因', item.reasons, 'is-good') +
+      reasonList('风险提示', item.risks, 'is-risk') +
+      '<div class="pick__actions"><button class="btn btn--outline btn--sm" data-analyze="' + esc(item.code) + '" data-asset="fund">查看完整研判</button>' +
+      '<button class="btn btn--outline btn--sm" data-verdict="' + esc(item.code) + '" data-asset="fund">买入评估</button></div>' +
+      '</div>';
+  }
+
+  function renderPickList(group) {
+    var data = state.picks;
+    var container = $(group + 'List');
+    if (!data || !container) return;
+    var kind = state[group + 'Kind'] || 'stocks';
+    var items = (data[group] || {})[kind] || [];
+    if (!items.length) {
+      container.innerHTML = '<div class="empty"><strong>暂无符合筛选条件的标的</strong>可放宽筛选条件或稍后重试。</div>';
+      return;
+    }
+    container.innerHTML = items.map(kind === 'stocks' ? stockPickCard : fundPickCard).join('');
+  }
+
+  function entryHtml(entry) {
+    if (!entry || !entry.available) {
+      return '<div class="entry"><p>' + esc((entry && entry.summary) || '暂无入场参考') + '</p></div>';
+    }
+    var rows = [];
+    if (entry.trend) rows.push(['趋势', entry.trend + '（MA20 ' + fmtNum(entry.ma20) + ' / MA60 ' + fmtNum(entry.ma60) + '）']);
+    if (entry.entry_zone) rows.push(['参考入场区间', entry.entry_zone[0] + ' ~ ' + entry.entry_zone[1]]);
+    if (entry.stop_loss) rows.push(['止损参考', entry.stop_loss]);
+    if (entry.reference_target) rows.push(['参考目标', entry.reference_target]);
+    if (entry.volatility) rows.push(['年化波动', entry.volatility + '%']);
+    if (entry.position) rows.push(['仓位建议', entry.position]);
+    if (entry.holding_period) rows.push(['持有周期', entry.holding_period]);
+    if (entry.take_profit) rows.push(['止盈规则', entry.take_profit]);
+    return '<div class="entry">' +
+      '<h4>入场策略</h4>' +
+      '<p class="entry__method">' + esc(entry.method || '') + '</p>' +
+      (rows.length ? '<table class="table table--mini"><tbody>' + rows.map(function (r) {
+        return '<tr><td class="is-key">' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>';
+      }).join('') + '</tbody></table>' : '') +
+      (entry.signals ? '<ul class="entry__signals">' + entry.signals.map(function (s) {
+        return '<li>' + esc(s) + '</li>';
+      }).join('') + '</ul>' : '') +
+      '</div>';
+  }
+
+  function renderTop() {
+    var data = state.picks;
+    if (!data) return;
+    var market = data.market || {};
+    var index = market.index || {};
+    var breadth = market.breadth || {};
+    $('marketView').innerHTML = '<div class="card">' +
+      '<div class="card__head"><h2>市场走向</h2><span class="tag-source">' + esc(index.stance || '—') + '</span></div>' +
+      '<div class="metrics">' +
+      metricCard('上证指数', fmtNum(index.price), 'MA20 ' + fmtNum(index.ma20) + ' · MA60 ' + fmtNum(index.ma60), (index.ret20 || 0) >= 0 ? 'is-up' : 'is-down') +
+      metricCard('上涨家数占比', fmtNum(breadth.up_ratio, 1) + '%', '样本 ' + (breadth.sample || 0) + ' 只 · ' + esc(breadth.mood || '')) +
+      metricCard('中位数涨跌', fmtNum(breadth.median_change) + '%', '上涨 ' + (breadth.up || 0) + ' / 下跌 ' + (breadth.down || 0)) +
+      '</div>' +
+      '<p class="hint">' + esc(market.advice || '') + '</p></div>';
+
+    var stocks = (data.top || {}).stocks || [];
+    $('topStocks').innerHTML = stocks.length ? stocks.map(function (item) {
+      var card = stockPickCard(item);
+      return card.replace('<div class="pick__actions">', entryHtml(item.entry) + '<div class="pick__actions">');
+    }).join('') : '<div class="empty">暂无符合条件的股票</div>';
+
+    var funds = (data.top || {}).funds || [];
+    $('topFunds').innerHTML = funds.length ? funds.map(function (item) {
+      var card = fundPickCard(item);
+      return card.replace('<div class="pick__actions">', entryHtml(item.entry) + '<div class="pick__actions">');
+    }).join('') : '<div class="empty">暂无符合条件的基金</div>';
+
+    var disclaimer = $('picksDisclaimer');
+    if (disclaimer) {
+      disclaimer.hidden = false;
+      disclaimer.innerHTML = '<strong>提示：</strong>' + esc(data.disclaimer || '');
+    }
+  }
+
+  // ---------------------------------------------------------------- 政策雷达
+
+  function ensurePolicies(force) {
+    if (state.policies && !force) return Promise.resolve(state.policies);
+    $('policyList').innerHTML = '<div class="card"><div class="skeleton"></div><p class="hint">正在采集中国政府网最新政策与财经新政…</p></div>';
+    return api('/api/policies' + (force ? '?refresh=true' : '')).then(function (data) {
+      state.policies = data;
+      renderPolicies();
+      return data;
+    }).catch(function (err) {
+      $('policyList').innerHTML = '<div class="empty"><strong>政策采集失败</strong>' + esc(err.message) + '</div>';
+      throw err;
+    });
+  }
+
+  function directionBadge(direction) {
+    var cls = direction === '偏利好' ? 'is-good' : (direction === '偏审慎' ? 'is-risk' : 'is-wait');
+    return '<span class="tag-source ' + cls + '">' + esc(direction || '中性') + '</span>';
+  }
+
+  function policyItemHtml(item) {
+    var impact = item.impact || {};
+    var themes = impact.themes || [];
+    return '<div class="item policy">' +
+      '<div class="item__body">' +
+      '<div class="item__meta"><span class="tag-source">' + esc(item.source) + '</span>' +
+      '<span>' + esc(item.date) + '</span>' + directionBadge(impact.direction) +
+      (item.matched_keywords ? '<span class="tag-source is-mixed">命中：' + esc(item.matched_keywords.join('、')) + '</span>' : '') +
+      '</div>' +
+      '<h3 class="item__title">' + (item.url ? '<a href="' + esc(item.url) + '" target="_blank" rel="noopener">' + esc(item.title) + '</a>' : esc(item.title)) + '</h3>' +
+      (item.summary ? '<p class="item__summary">' + esc(item.summary) + '</p>' : '') +
+      '<p class="policy__headline">' + esc(impact.headline || '') + '</p>' +
+      themes.map(function (theme) {
+        return '<div class="policy__theme"><h4>' + esc(theme.name) + '</h4>' +
+          '<p>' + esc(theme.rationale || '') + '</p>' +
+          '<div class="chips">' +
+          (theme.stocks || []).map(function (s) {
+            return '<button class="chip" data-analyze="' + esc(s.code) + '" data-asset="stock">' + esc(s.name) + ' · ' + esc(s.code) + '</button>';
+          }).join('') +
+          (theme.funds || []).map(function (f) {
+            return '<button class="chip" data-analyze="' + esc(f.code) + '" data-asset="fund">' + esc(f.name) + '</button>';
+          }).join('') +
+          '</div></div>';
+      }).join('') +
+      '</div></div>';
+  }
+
+  function renderPolicies() {
+    var data = state.policies;
+    if (!data) return;
+    var meta = $('policyMeta');
+    meta.hidden = false;
+    meta.innerHTML = '采集时间 ' + esc(data.generated_at) + '；官方政策 ' + data.counts.official + ' 条、财经新政资讯 ' +
+      data.counts.media + ' 条，其中财务 / 金融新政 ' + data.counts.finance_new + ' 条' +
+      (data.from_cache ? '（缓存）' : '') +
+      ' <button class="btn btn--outline btn--sm" id="btnPolicyRefresh">立即刷新</button>';
+    $('btnPolicyRefresh').addEventListener('click', function () { ensurePolicies(true); });
+
+    var filter = state.policyFilter || 'all';
+    if (filter === 'themes') {
+      var picks = state.picks;
+      if (!picks) {
+        $('policyList').innerHTML = '<div class="card"><div class="skeleton"></div><p class="hint">正在加载主题映射…</p></div>';
+        ensurePicks().then(function () { renderPolicies(); }).catch(function () {});
+        return;
+      }
+      $('policyList').innerHTML = '<div class="card"><h2 class="card__title">政策主题 → 行业与标的映射</h2>' +
+        '<p class="hint">主题配置更新于 ' + esc((picks.policy || {}).updated || '—') + '，来源：' +
+        esc(((picks.policy || {}).sources || []).join('；')) + '</p>' +
+        (picks.theme_map || []).map(function (theme) {
+          return '<div class="policy__theme"><h4>' + esc(theme.name) + '<small>权重 ' + theme.weight + '</small></h4>' +
+            '<p>' + esc(theme.rationale) + '</p>' +
+            '<div class="chips">' +
+            (theme.stocks || []).map(function (s) {
+              return '<button class="chip" data-analyze="' + esc(s.code) + '" data-asset="stock">' + esc(s.name) + ' · ' + esc(s.industry) + '</button>';
+            }).join('') +
+            (theme.funds || []).map(function (f) {
+              return '<button class="chip" data-analyze="' + esc(f.code) + '" data-asset="fund">' + esc(f.name) + '</button>';
+            }).join('') +
+            '</div></div>';
+        }).join('') + '</div>';
+      return;
+    }
+
+    var items = filter === 'finance' ? (data.finance_new || []) : (data.items || []);
+    $('policyList').innerHTML = items.length
+      ? items.map(policyItemHtml).join('')
+      : '<div class="empty">暂无相关政策</div>';
+    var note = $('policyDisclaimer');
+    if (!note) {
+      note = document.createElement('div');
+      note.id = 'policyDisclaimer';
+      note.className = 'notice';
+      $('policyList').insertAdjacentElement('afterend', note);
+    }
+    note.innerHTML = '<strong>提示：</strong>' + esc(data.disclaimer || '');
+  }
+
+  // ---------------------------------------------------------------- 买入评估
+
+  function runVerdict(code, assetType) {
+    if (!code) { toast('请输入代码'); return; }
+    var btn = $('btnVerdict');
+    btn.disabled = true;
+    btn.textContent = '评估中…';
+    $('verdictResult').innerHTML = '<div class="card"><div class="skeleton"></div>' +
+      '<p class="hint">正在采集财经资讯、机构研报与国家政策，并结合财务与同类分位计算结论…</p></div>';
+    api('/api/verdict?asset_type=' + encodeURIComponent(assetType) + '&code=' + encodeURIComponent(code), { method: 'POST' })
+      .then(function (data) {
+        state.verdict = data;
+        renderVerdict();
+      })
+      .catch(function (err) {
+        $('verdictResult').innerHTML = '<div class="empty"><strong>无法给出评估</strong>' + esc(err.message) +
+          '<p class="hint">买入评估只使用真实数据；代码不存在或数据源异常时不会用演示数据代替。可稍后重试，或先在顶部搜索框确认标的是否存在。</p></div>';
+      })
+      .finally(function () {
+        btn.disabled = false;
+        btn.textContent = '开始评估';
+      });
+  }
+
+  function renderVerdict() {
+    var data = state.verdict;
+    if (!data) return;
+    var v = data.verdict || {};
+    var info = data.research || {};
+    var rating = info.rating || {};
+    var sentiment = info.news_sentiment || {};
+    var direction = info.policy_direction || {};
+
+    var html = '<div class="card verdict-card">' +
+      '<div class="verdict-head">' +
+      '<div class="verdict-level ' + esc(v.level_class || '') + '">' + esc(v.level || '') + '<small>综合分 ' + fmtNum(v.score, 1) + '</small></div>' +
+      '<div class="verdict-main"><h2>' + esc(data.name) + '<small>' + (data.asset_type === 'fund' ? '基金' : '股票') + ' · ' + esc(data.code) + '</small></h2>' +
+      '<p>' + esc(v.summary || '') + '</p>' +
+      '<div class="verdict-meta">数据源：' + esc(data.source_name || '—') +
+      (data.report_date ? ' · 财报期 ' + esc(data.report_date) : '') +
+      ' · 采集时间 ' + esc(info.collected_at || '—') + '</div></div>' +
+      '</div>';
+
+    if (v.weights && v.weights.length) {
+      html += '<div class="scorebars">' + v.weights.map(function (w) {
+        return '<div class="scorebar"><span>' + esc(w.name) + '（权重 ' + w.weight + '%）</span>' +
+          '<i style="width:' + Math.max(2, Math.min(100, w.score)) + '%"></i><b>' + fmtNum(w.score, 1) + '</b></div>';
+      }).join('') + '</div>';
+    }
+
+    html += reasonList('支撑理由', v.supports, 'is-good') + reasonList('风险与反对理由', v.cautions, 'is-risk');
+    if (data.policy_themes && data.policy_themes.length) {
+      html += reasonList('命中的政策主题', data.policy_themes.map(function (t) { return t.name + '：' + t.rationale; }), 'is-info');
+    }
+    html += entryHtml(data.entry);
+    html += '<div class="verdict-actions"><button class="btn btn--outline btn--sm" data-analyze="' + esc(data.code) + '" data-asset="' + esc(data.asset_type) + '">查看完整研判</button></div>';
+    html += '</div>';
+
+    // 采集到的信息依据
+    html += '<div class="card"><div class="card__head"><h2>信息采集依据</h2>' +
+      '<span class="count">' + esc((info.sources || []).filter(Boolean).join(' · ')) + '</span></div>' +
+      '<div class="metrics">' +
+      metricCard('财经资讯', (sentiment.count || 0) + ' 条', '情绪' + (sentiment.label || '—') + ' · 正 ' + (sentiment.positive_hits || 0) + ' / 负 ' + (sentiment.negative_hits || 0)) +
+      metricCard('机构研报', (rating.count || 0) + ' 篇', rating.count ? '评级分 ' + rating.score : '暂无研报覆盖') +
+      metricCard('相关政策', (direction.count || 0) + ' 条', '方向' + (direction.label || '—')) +
+      '</div>';
+
+    if (rating.count) {
+      html += '<h3 class="sub-title">机构研报与评级（近一年）</h3><div class="table-wrap"><table class="table"><thead><tr>' +
+        '<th>日期</th><th>机构</th><th>评级</th><th>标题</th></tr></thead><tbody>' +
+        (info.reports || []).map(function (r) {
+          return '<tr><td>' + esc(r.date) + '</td><td>' + esc(r.org) + '</td><td>' + esc(r.rating) + '</td>' +
+            '<td style="text-align:left">' + (r.url ? '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.title) + '</a>' : esc(r.title)) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+
+    if ((info.policies || []).length) {
+      html += '<h3 class="sub-title">关联的国家政策 / 财经新政</h3>' +
+        info.policies.map(policyItemHtml).join('');
+    }
+
+    if ((info.news || []).length) {
+      html += '<h3 class="sub-title">财经频道资讯</h3><div class="items">' +
+        info.news.map(function (n) {
+          return '<div class="item"><div class="item__body"><div class="item__meta">' +
+            '<span class="tag-source">' + esc(n.media || '资讯') + '</span><span>' + esc(n.date) + '</span></div>' +
+            '<h3 class="item__title">' + (n.url ? '<a href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(n.title) + '</a>' : esc(n.title)) + '</h3>' +
+            '<p class="item__summary">' + esc(n.summary) + '</p></div></div>';
+        }).join('') + '</div>';
+    }
+
+    if ((info.notes || []).length) {
+      html += '<p class="hint">采集提示：' + esc(info.notes.join('；')) + '</p>';
+    }
+    html += '<div class="notice"><strong>提示：</strong>' + esc(data.disclaimer || '') + '</div></div>';
+
+    $('verdictResult').innerHTML = html;
+  }
+
+  function renderVerdictChips() {
+    var chips = [
+      { asset: 'stock', code: '600519', name: '贵州茅台' },
+      { asset: 'stock', code: '300750', name: '宁德时代' },
+      { asset: 'stock', code: '600036', name: '招商银行' },
+      { asset: 'fund', code: '000001', name: '华夏成长混合' },
+      { asset: 'fund', code: '110011', name: '易方达优质精选' }
+    ];
+    $('verdictChips').innerHTML = chips.map(function (c) {
+      return '<button class="chip" data-verdict="' + c.code + '" data-asset="' + c.asset + '">' + esc(c.name) + ' · ' + c.code + '</button>';
+    }).join('');
   }
 
   // ---------------------------------------------------------------- 数据源与任务

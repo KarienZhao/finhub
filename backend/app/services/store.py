@@ -220,3 +220,50 @@ def count_snapshots() -> dict[str, Any]:
         "total": int(row["total"]) if row else 0,
         "latest": row["latest"] if row else "",
     }
+
+
+# ---------------------------------------------------------------------- 榜单 / 政策缓存
+
+# 复用 snapshots 表：asset_type='market'，code 为缓存键，dataset 区分内容类型
+MARKET_ASSET = "market"
+
+
+def save_market_cache(key: str, payload: dict[str, Any]) -> None:
+    """写入一份全市场级别的缓存（榜单、政策雷达）。"""
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO snapshots (asset_type, code, dataset, source_name, payload, fetched_at)
+            VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))
+            ON CONFLICT(asset_type, code, dataset) DO UPDATE SET
+                source_name = excluded.source_name,
+                payload     = excluded.payload,
+                fetched_at  = excluded.fetched_at
+            """,
+            (
+                MARKET_ASSET,
+                key,
+                key,
+                payload.get("source_name", ""),
+                json.dumps(payload, ensure_ascii=False, default=str),
+            ),
+        )
+
+
+def load_market_cache(key: str, ttl: int) -> tuple[dict[str, Any] | None, str]:
+    """读取全市场级别缓存，返回 ``(内容, 缓存时间)``。"""
+    cutoff = (datetime.now() - timedelta(seconds=ttl)).strftime("%Y-%m-%d %H:%M:%S")
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT payload, fetched_at FROM snapshots
+             WHERE asset_type = ? AND code = ? AND dataset = ? AND fetched_at >= ?
+            """,
+            (MARKET_ASSET, key, key, cutoff),
+        ).fetchone()
+    if not row:
+        return None, ""
+    try:
+        return json.loads(row["payload"]), row["fetched_at"] or ""
+    except (TypeError, ValueError):
+        return None, ""

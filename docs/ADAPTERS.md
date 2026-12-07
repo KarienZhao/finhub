@@ -97,3 +97,22 @@ Registry 会：
 
 因此实现 `fetch()` 时**务必尊重 `ctx.datasets`**：只拉请求里列出的模块，
 不要在 `ctx.datasets` 为空时假设「全部都要」。
+
+## 6. 榜单 / 政策 / 评估用到的批量方法
+
+`GET /api/picks`、`GET /api/policies`、`POST /api/verdict` 不走 `fetch()`，
+而是直接调用适配器上的批量方法（只存在于主数据源 `eastmoney.py`）：
+
+| 方法 | 用途 | 归属模块 |
+|---|---|---|
+| `fetch_market_snapshot(pages, page_size)` | 全市场行情快照（分页） | 榜单样本池 |
+| `fetch_bulk_indicators(report_date, page_size)` | 全市场财报指标 | 榜单样本池 |
+| `fetch_fund_rank(sort_key, page_size)` | 基金业绩排行 | 榜单样本池 |
+| `search(keyword, asset_type)` | 名称 → 代码（买入评估支持输入名称） | 检索 / 评估 |
+| `_fetch_news(keyword, ...)` | 财经频道资讯 | 评估信息采集 |
+
+新增数据源如果想参与榜单，需要实现前三个方法并调整 `services/recommender.py`；
+只想参与单标的分析的话，实现 `fetch()` 即可。
+
+另外注意：**买入评估不会使用演示数据**。`verdict.build_verdict()` 检测到
+`bundle.source_name` 为演示数据源时直接返回 404，避免用虚构数据给出「是否推荐」的结论。

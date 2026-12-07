@@ -61,6 +61,34 @@
           </div>
         </div>
 
+        <div class="nav__group nav__group--open" data-group="picks">
+          <div class="nav__item" data-toggle="picks">
+            <span class="nav__icon">🏆</span>
+            <span class="nav__text">
+              <strong>榜单与推荐</strong>
+              <small>潜力 · 老牌 · Top5 · 政策</small>
+            </span>
+            <span class="badge badge--ghost">NEW</span>
+          </div>
+          <div class="nav__sub">
+            <a class="nav__subitem" data-view="potential">潜力 20</a>
+            <a class="nav__subitem" data-view="classic">老牌 20</a>
+            <a class="nav__subitem" data-view="top">综合 Top5 与入场</a>
+            <a class="nav__subitem" data-view="policy">政策雷达</a>
+          </div>
+        </div>
+
+        <div class="nav__group">
+          <div class="nav__item" data-view="verdict">
+            <span class="nav__icon">⚖</span>
+            <span class="nav__text">
+              <strong>买入评估</strong>
+              <small>资讯 · 研报 · 政策 → 结论</small>
+            </span>
+            <span class="badge badge--ghost">NEW</span>
+          </div>
+        </div>
+
         <div class="nav__group">
           <div class="nav__item" data-view="watchlist">
             <span class="nav__icon">★</span>
@@ -399,6 +427,92 @@
           </div>
           <div class="table-wrap" id="jobTable"></div>
         </div>
+      </section>
+
+      <!-- ============ 视图：潜力 20 ============ -->
+      <section class="view" id="view-potential">
+        <div class="eyebrow">POTENTIAL</div>
+        <h1 class="title">潜力 20</h1>
+        <p class="lead">
+          成长性 + 估值匹配 + 市值弹性。股票要求营收与净利同时增长、ROE 为正且估值合理；
+          基金要求近 1 年与近 3 年收益均为正。每一条都附推荐原因与风险提示。
+        </p>
+        <div class="notice notice--info" id="picksMeta" hidden></div>
+        <div class="seg seg--sm picks-tabs" id="potentialTabs">
+          <button class="seg__btn is-active" data-kind="stocks">股票 20</button>
+          <button class="seg__btn" data-kind="funds">基金 20</button>
+        </div>
+        <div id="potentialList"></div>
+      </section>
+
+      <!-- ============ 视图：老牌 20 ============ -->
+      <section class="view" id="view-classic">
+        <div class="eyebrow">CLASSIC</div>
+        <h1 class="title">老牌 20</h1>
+        <p class="lead">
+          规模、ROE 稳定性、估值与现金流。股票要求市值 500 亿以上、上市满 5 年、经营现金流为正；
+          基金要求成立满 8 年且长中短期收益均为正。
+        </p>
+        <div class="seg seg--sm picks-tabs" id="classicTabs">
+          <button class="seg__btn is-active" data-kind="stocks">股票 20</button>
+          <button class="seg__btn" data-kind="funds">基金 20</button>
+        </div>
+        <div id="classicList"></div>
+      </section>
+
+      <!-- ============ 视图：综合 Top5 ============ -->
+      <section class="view" id="view-top">
+        <div class="eyebrow">TOP PICKS</div>
+        <h1 class="title">综合 Top5 与入场策略</h1>
+        <p class="lead">
+          在质量分、成长分之上叠加政策主题与市场走向，选出综合分最高的 5 只股票与 5 只基金，
+          并给出基于均线、波动率与估值分位的规则化入场方式。
+        </p>
+        <div id="marketView"></div>
+        <h2 class="section-title">股票 Top5</h2>
+        <div id="topStocks"></div>
+        <h2 class="section-title">基金 Top5</h2>
+        <div id="topFunds"></div>
+        <div class="notice" id="picksDisclaimer" hidden></div>
+      </section>
+
+      <!-- ============ 视图：政策雷达 ============ -->
+      <section class="view" id="view-policy">
+        <div class="eyebrow">POLICY RADAR</div>
+        <h1 class="title">政策雷达</h1>
+        <p class="lead">
+          实时采集中国政府网「最新政策」与财经新政资讯，按主题匹配出受影响的行业，
+          并列出该主题下评分靠前的股票与基金。影响判断为关键词规则匹配，需结合原文复核。
+        </p>
+        <div class="notice notice--info" id="policyMeta" hidden></div>
+        <div class="seg seg--sm picks-tabs" id="policyTabs">
+          <button class="seg__btn is-active" data-filter="all">全部政策</button>
+          <button class="seg__btn" data-filter="finance">财务 / 金融新政</button>
+          <button class="seg__btn" data-filter="themes">主题映射</button>
+        </div>
+        <div id="policyList"></div>
+      </section>
+
+      <!-- ============ 视图：买入评估 ============ -->
+      <section class="view" id="view-verdict">
+        <div class="eyebrow">VERDICT</div>
+        <h1 class="title">买入评估</h1>
+        <p class="lead">
+          输入代码后，系统先采集财经频道资讯、机构研报评级与国家政策，再结合财务评分、
+          同类分位与市场走向给出结论。结论是规则计算结果，不构成投资建议。
+        </p>
+        <div class="card">
+          <div class="verdict-form">
+            <div class="seg seg--sm" id="verdictAssetTabs">
+              <button class="seg__btn is-active" data-asset="stock">股票</button>
+              <button class="seg__btn" data-asset="fund">基金</button>
+            </div>
+            <input type="text" id="verdictInput" class="input" placeholder="输入代码或名称，如 600519 / 贵州茅台 / 000001" />
+            <button class="btn btn--primary" id="btnVerdict">开始评估</button>
+          </div>
+          <div class="chips" id="verdictChips"></div>
+        </div>
+        <div id="verdictResult"></div>
       </section>
 
       <!-- ============ 视图：占位 ============ -->

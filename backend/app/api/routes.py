@@ -20,11 +20,15 @@ from ..models.schemas import (
     WatchCreate,
     WatchUpdate,
 )
-from ..services import collector, store, watchlist
+from ..services import collector, policy, recommender, store, verdict, watchlist
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api")
+
+# 全市场级别缓存有效期：榜单 6 小时，政策雷达 30 分钟
+PICKS_TTL = 6 * 3600
+POLICY_TTL = 1800
 
 
 # ---------------------------------------------------------------------- 元信息
@@ -168,3 +172,120 @@ async def remove_watch(asset_type: str, code: str) -> dict[str, Any]:
     if not watchlist.remove(asset_type, code):
         raise HTTPException(status_code=404, detail="该标的不在自选中")
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------- 榜单与推荐
+
+
+@router.get("/picks")
+async def get_picks(refresh: bool = False) -> dict[str, Any]:
+    """潜力榜 / 老牌榜 / 综合 Top5 与入场策略。
+
+    结果按模块缓存 6 小时；``refresh=true`` 强制重新拉取全市场数据。
+    """
+    if not refresh:
+        cached, fetched_at = store.load_market_cache("picks", PICKS_TTL)
+        if cached:
+            cached["from_cache"] = True
+            cached["cached_at"] = fetched_at
+            return cached
+
+    try:
+        payload = await recommender.build_picks()
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("榜单生成失败")
+        stale, fetched_at = store.load_market_cache("picks", 30 * 24 * 3600)
+        if stale:
+            stale["from_cache"] = True
+            stale["cached_at"] = fetched_at
+            stale["notes"] = [*stale.get("notes", []), f"最新一次生成失败：{exc}"]
+            return stale
+        raise HTTPException(status_code=502, detail=f"榜单生成失败：{exc}") from exc
+
+    store.save_market_cache("picks", payload)
+    payload["from_cache"] = False
+    payload["cached_at"] = payload.get("generated_at", "")
+    return payload
+
+
+# ---------------------------------------------------------------------- 政策雷达
+
+
+@router.get("/policies")
+async def get_policies(refresh: bool = False) -> dict[str, Any]:
+    """实时采集最新政策，并给出对股票 / 基金的影响分析。"""
+    if not refresh:
+        cached, fetched_at = store.load_market_cache("policies", POLICY_TTL)
+        if cached:
+            cached["from_cache"] = True
+            cached["cached_at"] = fetched_at
+            return cached
+
+    # 影响分析需要「主题 → 代表性标的」映射，优先用榜单缓存
+    picks, _ = store.load_market_cache("picks", 30 * 24 * 3600)
+    theme_map = (picks or {}).get("theme_map") or []
+    if not theme_map:
+        try:
+            picks = await recommender.build_picks()
+            store.save_market_cache("picks", picks)
+            theme_map = picks.get("theme_map") or []
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("主题映射生成失败，政策影响分析将缺少标的：%s", exc)
+
+    try:
+        payload = await policy.collect_policies(theme_map)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("政策采集失败")
+        raise HTTPException(status_code=502, detail=f"政策采集失败：{exc}") from exc
+
+    store.save_market_cache("policies", payload)
+    payload["from_cache"] = False
+    payload["cached_at"] = payload.get("generated_at", "")
+    return payload
+
+
+# ---------------------------------------------------------------------- 买入评估
+
+
+def _pick_ref(refs: list[Any], keyword: str) -> Any:
+    """名称检索命中多个时，优先取名称完全一致、其次 A 类份额、再次无份额后缀的。"""
+    exact = [ref for ref in refs if ref.name == keyword]
+    if exact:
+        return exact[0]
+
+    def rank(ref: Any) -> int:
+        name = ref.name or ""
+        if name.endswith("A"):
+            return 0
+        if name and name[-1].isascii() and name[-1].isalpha():
+            return 2
+        return 1
+
+    return sorted(refs, key=rank)[0]
+
+
+@router.post("/verdict")
+async def post_verdict(
+    asset_type: AssetType = "stock",
+    code: str = Query(..., min_length=1, max_length=40),
+) -> dict[str, Any]:
+    """输入代码或名称，返回「是否值得买」的规则化评估。"""
+    raw = code.strip()
+    label = "基金" if asset_type == "fund" else "股票"
+    try:
+        resolved = raw
+        if not raw.isdigit():
+            # 允许直接输入名称，如「贵州茅台」「易方达优质精选」
+            refs = await registry.search(raw, asset_type)
+            if not refs:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"未找到与「{raw}」匹配的{label}，请确认名称或改用代码。",
+                )
+            resolved = _pick_ref(refs, raw).code
+        return await verdict.build_verdict(asset_type, resolved)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("买入评估失败")
+        raise HTTPException(status_code=502, detail=f"买入评估失败：{exc}") from exc

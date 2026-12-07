@@ -54,6 +54,12 @@ INDICATOR_COLUMNS = (
     "XSMLL,YSHZ,SJLHZ,ASSIGNDSCRPT,PUBLISHNAME,NOTICE_DATE"
 )
 
+# 批量筛选用的精简列（必须都是 CPD 表里真实存在的字段）
+BULK_INDICATOR_COLUMNS = (
+    "SECURITY_CODE,SECURITY_NAME_ABBR,REPORTDATE,BASIC_EPS,TOTAL_OPERATE_INCOME,"
+    "PARENT_NETPROFIT,WEIGHTAVG_ROE,YSTZ,SJLTZ,BPS,MGJYXJJE,XSMLL"
+)
+
 # 资产负债表
 BALANCE_COLUMNS = (
     "SECUCODE,REPORT_DATE,NOTICE_DATE,TOTAL_ASSETS,TOTAL_LIABILITIES,TOTAL_EQUITY,"
@@ -632,6 +638,141 @@ class EastmoneyAdapter(SourceAdapter):
             if len(items) >= limit:
                 break
         return items
+
+    # ------------------------------------------------------------------ 批量筛选
+
+    async def fetch_market_snapshot(self, pages: int = 10, page_size: int = 100) -> list[dict[str, Any]]:
+        """按总市值从大到小拉取沪深 A 股行情快照。
+
+        用于「榜单筛选」：一次请求拿 100 只股票的价格、估值、市值、行业与上市日期。
+        push2 行情主机限流严重（并发或高频会直接断开连接），这里串行 + 多主机重试，
+        单页失败不阻断整体流程。
+        """
+        hosts = [settings.EM_BASE_URL, "https://82.push2.eastmoney.com", "https://push2delay.eastmoney.com"]
+        rows: list[dict[str, Any]] = []
+        for page in range(1, pages + 1):
+            params = {
+                "pn": page,
+                "pz": page_size,
+                "po": 1,
+                "np": 1,
+                "fltt": 2,
+                "invt": 2,
+                "fs": "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
+                "fields": "f2,f3,f8,f9,f12,f14,f20,f21,f23,f26,f100,f115",
+                "fid": "f20",
+            }
+            diff: list[dict[str, Any]] = []
+            for attempt in range(6):
+                host = hosts[attempt % len(hosts)]
+                try:
+                    data = await self._get_json(
+                        f"{host}/api/qt/clist/get",
+                        params,
+                        referer="https://quote.eastmoney.com/",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("行情列表第 %s 页第 %s 次失败：%s", page, attempt + 1, exc)
+                    await asyncio.sleep(0.6 * (attempt + 1))
+                    continue
+                diff = (data.get("data") or {}).get("diff") or []
+                if diff:
+                    break
+                await asyncio.sleep(0.4)
+            if not diff:
+                logger.warning("行情列表第 %s 页获取失败，已跳过", page)
+                continue
+            rows.extend(diff)
+        return rows
+
+    async def fetch_bulk_indicators(
+        self, report_date: str = "", page_size: int = 500
+    ) -> dict[str, dict[str, Any]]:
+        """拉取全市场某一报告期的业绩指标，返回 ``{代码: 指标}``。
+
+        ``report_date`` 为空时自动取最新报告期。
+        """
+        if not report_date:
+            probe = await self._get_json(
+                f"{settings.EM_DATA_URL}/api/data/v1/get",
+                {
+                    "reportName": "RPT_LICO_FN_CPD",
+                    "columns": "SECURITY_CODE,REPORTDATE",
+                    "pageNumber": 1,
+                    "pageSize": 1,
+                    "sortColumns": "REPORTDATE",
+                    "sortTypes": -1,
+                    "source": "WEB",
+                    "client": "WEB",
+                },
+                referer="https://data.eastmoney.com/",
+            )
+            rows = (probe.get("result") or {}).get("data") or []
+            if not rows:
+                return {}
+            report_date = str(rows[0].get("REPORTDATE") or "")[:10]
+
+        result: dict[str, dict[str, Any]] = {}
+        page = 1
+        while True:
+            data = await self._get_json(
+                f"{settings.EM_DATA_URL}/api/data/v1/get",
+                {
+                    "reportName": "RPT_LICO_FN_CPD",
+                    "columns": BULK_INDICATOR_COLUMNS,
+                    "filter": f"(REPORTDATE='{report_date}')",
+                    "pageNumber": page,
+                    "pageSize": page_size,
+                    "source": "WEB",
+                    "client": "WEB",
+                },
+                referer="https://data.eastmoney.com/",
+            )
+            payload = data.get("result") or {}
+            rows = payload.get("data") or []
+            for row in rows:
+                code = str(row.get("SECURITY_CODE") or "")
+                if code:
+                    result[code] = row
+            if page >= int(payload.get("pages") or 1) or not rows:
+                break
+            page += 1
+        return result
+
+    async def fetch_fund_rank(self, sort_key: str = "1nzf", page_size: int = 2000) -> list[list[str]]:
+        """拉取开放式基金业绩排行原始行。
+
+        字段顺序：代码、简称、拼音、净值日期、单位净值、累计净值、日增长率、
+        近1周、近1月、近3月、近6月、近1年、近2年、近3年、今年来、成立来、成立日期。
+        """
+        resp = await self._request(
+            "https://fund.eastmoney.com/data/rankhandler.aspx",
+            {
+                "op": "ph",
+                "dt": "kf",
+                "ft": "all",
+                "rs": "",
+                "gs": "0",
+                "sc": sort_key,
+                "st": "desc",
+                "pi": 1,
+                "pn": page_size,
+                "dx": 1,
+            },
+            referer="https://fund.eastmoney.com/",
+        )
+        text = resp.content.decode("utf-8", errors="ignore")
+        start = text.find("datas:[")
+        if start < 0:
+            return []
+        end = text.find("],", start)
+        if end < 0:
+            return []
+        try:
+            rows = json.loads(text[start + 6 : end + 1])
+        except json.JSONDecodeError:
+            return []
+        return [str(row).split(",") for row in rows]
 
     # ------------------------------------------------------------------ 基金
 

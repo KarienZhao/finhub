@@ -761,3 +761,161 @@ button, input, select { font-family: inherit; }
   .topbar__search { flex-wrap: wrap; }
   .searchbox { flex: 1 1 100%; }
 }
+
+/* ============================== 榜单 / 政策雷达 / 买入评估 ============================== */
+
+.picks-tabs { margin: 4px 0 14px; }
+
+.section-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 22px 0 10px;
+  color: var(--text-primary, #1d2129);
+}
+
+.sub-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 18px 0 8px;
+  color: var(--text-primary, #1d2129);
+}
+
+.pick {
+  background: #fff;
+  border: 1px solid var(--border, #e5e6eb);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin-bottom: 12px;
+}
+
+.pick__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.pick__rank {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: #f2f3f5;
+  color: #4e5969;
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pick__title { flex: 1 1 auto; min-width: 0; }
+.pick__title h3 { font-size: 15px; font-weight: 600; margin: 0; }
+.pick__title h3 small { margin-left: 8px; color: #86909c; font-weight: 400; font-size: 12px; }
+.pick__meta { margin-top: 4px; font-size: 12px; color: #86909c; }
+
+.pick__score { flex: 0 0 auto; text-align: right; }
+.pick__score b { display: block; font-size: 20px; line-height: 1.1; color: #165dff; }
+.pick__score small { font-size: 11px; color: #86909c; }
+
+.pick__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 12px 0 10px;
+  font-size: 12px;
+  color: #4e5969;
+}
+.pick__metrics b { color: #1d2129; font-weight: 600; }
+
+.pick__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.scorebars { margin: 10px 0 4px; display: grid; gap: 6px; }
+.scorebar {
+  display: grid;
+  grid-template-columns: 150px 1fr 40px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: #4e5969;
+}
+.scorebar i {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #94bfff, #165dff);
+}
+.scorebar b { text-align: right; font-weight: 600; color: #1d2129; }
+
+.reasons { margin-top: 12px; }
+.reasons h4 { font-size: 12px; font-weight: 600; margin: 0 0 6px; color: #4e5969; }
+.reasons ul { margin: 0; padding-left: 18px; }
+.reasons li { font-size: 13px; line-height: 1.7; color: #1d2129; }
+.reasons.is-good h4 { color: #0a8f24; }
+.reasons.is-risk h4 { color: #c2500a; }
+.reasons.is-info h4 { color: #2f5bd7; }
+
+.entry {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f7f8fa;
+  border: 1px dashed #d9dde3;
+}
+.entry h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.entry__method { margin: 0 0 10px; font-size: 13px; line-height: 1.7; }
+.entry__signals { margin: 10px 0 0; padding-left: 18px; }
+.entry__signals li { font-size: 12px; line-height: 1.7; color: #4e5969; }
+
+.table--mini td { padding: 5px 8px; font-size: 12px; }
+.table--mini .is-key { width: 110px; color: #86909c; }
+
+.tag-source.is-good { background: #e8f7ee; color: #0a8f24; }
+.tag-source.is-risk { background: #fff1e8; color: #c2500a; }
+.tag-source.is-wait { background: #f2f3f5; color: #4e5969; }
+
+.item.policy { border-left: 3px solid #165dff; }
+.policy__headline { margin: 6px 0 0; font-size: 13px; color: #1d2129; }
+.policy__theme {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f7f8fa;
+}
+.policy__theme h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.policy__theme h4 small { margin-left: 8px; font-weight: 400; color: #86909c; font-size: 11px; }
+.policy__theme p { margin: 0 0 8px; font-size: 12px; line-height: 1.7; color: #4e5969; }
+
+.verdict-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.verdict-form .input { flex: 1 1 240px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+.verdict-card { padding: 20px 22px; }
+.verdict-head { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.verdict-level {
+  flex: 0 0 auto;
+  min-width: 132px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+  color: #fff;
+  background: #86909c;
+}
+.verdict-level small { display: block; margin-top: 6px; font-size: 12px; font-weight: 400; opacity: 0.92; }
+.verdict-level.is-good { background: #0a8f24; }
+.verdict-level.is-ok { background: #165dff; }
+.verdict-level.is-wait { background: #c2500a; }
+.verdict-level.is-bad { background: #6b7280; }
+
+.verdict-main { flex: 1 1 320px; min-width: 0; }
+.verdict-main h2 { margin: 0 0 6px; font-size: 18px; }
+.verdict-main h2 small { margin-left: 8px; font-size: 12px; font-weight: 400; color: #86909c; }
+.verdict-main p { margin: 0 0 6px; font-size: 14px; line-height: 1.7; }
+.verdict-meta { font-size: 12px; color: #86909c; }
+.verdict-actions { margin-top: 14px; }

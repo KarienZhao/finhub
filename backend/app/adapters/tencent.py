@@ -143,10 +143,14 @@ class TencentAdapter(SourceAdapter):
 
     async def fetch_kline(self, code: str, limit: int = 250) -> list[KlinePoint]:
         """拉取前复权日线。"""
-        params = {"param": f"{symbol_of(code)},day,,,{limit},qfq"}
+        return await self.fetch_kline_symbol(symbol_of(code), limit)
+
+    async def fetch_kline_symbol(self, symbol: str, limit: int = 250) -> list[KlinePoint]:
+        """按带市场前缀的标的代码拉取日线（也支持指数，如 ``sh000001``）。"""
+        params = {"param": f"{symbol},day,,,{limit},qfq"}
         resp = await self._get(KLINE_URL, params)
         data = json.loads(resp.text)
-        payload = (data.get("data") or {}).get(symbol_of(code)) or {}
+        payload = (data.get("data") or {}).get(symbol) or {}
         rows = payload.get("qfqday") or payload.get("day") or []
         points: list[KlinePoint] = []
         prev_close = 0.0
@@ -171,6 +175,44 @@ class TencentAdapter(SourceAdapter):
             )
             prev_close = close
         return points
+
+    async def fetch_batch_quotes(self, codes: list[str], batch: int = 60) -> dict[str, dict[str, Any]]:
+        """批量拉取行情（一次最多 ``batch`` 只），返回 ``{代码: 字段}``。
+
+        作为东方财富行情列表接口不可用时的兜底：腾讯单次请求可返回数十只标的，
+        1000 只股票约 17 次请求即可覆盖。注意该接口**不返回行业与上市日期**。
+        """
+        result: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(codes), batch):
+            chunk = codes[start : start + batch]
+            symbols = ",".join(symbol_of(code) for code in chunk)
+            resp = await self._get(f"{QUOTE_URL}{symbols}")
+            text = resp.content.decode("gbk", errors="ignore")
+            for match in re.finditer(r'v_([a-z]{2}\d{6})="(.*?)"', text, re.S):
+                symbol, body = match.group(1), match.group(2)
+                fields = body.split("~")
+                if len(fields) < 46 or not fields[1]:
+                    continue
+                code = symbol[2:]
+
+                def num(index: int) -> float:
+                    return to_float(fields[index]) or 0.0
+
+                result[code] = {
+                    "f2": num(3),
+                    "f3": num(32),
+                    "f8": num(38),
+                    "f9": num(39),
+                    "f12": code,
+                    "f14": fields[1],
+                    "f20": num(45) * 100_000_000,
+                    "f21": num(44) * 100_000_000,
+                    "f23": num(46),
+                    "f26": "",  # 腾讯不返回上市日期
+                    "f100": "",  # 腾讯不返回所属行业
+                    "f115": num(39),
+                }
+        return result
 
     # ------------------------------------------------------------------ 适配器契约
 
