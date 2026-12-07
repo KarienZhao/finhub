@@ -1,0 +1,117 @@
+# 变更记录
+
+本文件记录每个推送到远端的版本。版本与 Git 标签一一对应，标签指向不可变的提交，
+因此任何版本都可以精确回退。完整操作见 [docs/RELEASE.md](docs/RELEASE.md)。
+
+---
+
+## v0.2.3 · 2026-12-07 · 版本治理与回退机制
+
+提交：以 Git 标签 `v0.2.3` 为准（`git rev-parse v0.2.3` 可查看完整提交号）
+
+**变更**
+- 新增 `CHANGELOG.md`，逐版本记录改动内容、影响文件与对应提交。
+- 新增 `docs/RELEASE.md`：提交规范、版本命名、追溯命令、四类回退方式
+  （工作树查看 / 单文件回退 / `git revert` / `git reset --hard`）与发布检查清单。
+- README 新增「版本与回退」入口。
+- 为历史 5 次提交补齐附注标签 `v0.1.0` ~ `v0.2.2`；仓库配置本地提交身份，
+  后续提交自动署名。
+
+---
+
+## v0.2.2 · 2026-12-07 · 侧边栏分组导航修复
+
+提交：`1f49911`
+
+**问题**
+- 「个股研判 / 基金分析 / 榜单与推荐」是折叠开关而非跳转入口，默认展开时点击反而收起子菜单。
+- 窄屏下子菜单被 CSS 隐藏，标题没有跳转行为；导航文字被 flex 压成竖排，点击区域极小。
+
+**改动文件**
+- `frontend/index.html`
+- `frontend/js/app.js`
+- `frontend/css/app.css`
+
+**变更**
+- 三个分组标题分别默认进入「概览与行情 / 基金概况 / 综合 Top5」，点击时展开并高亮当前分组。
+- 新增独立折叠箭头，展开收起不再与导航跳转冲突。
+- 未分析过对应标的时自动聚焦搜索框；占位页新增「去检索标的」按钮。
+- 导航点击同步地址栏 `view` 参数，刷新后停留在同一模块。
+- 窄屏导航改为横向不收缩布局，文字单行显示。
+
+---
+
+## v0.2.1 · 2026-12-07 · 行情拉取失败与残缺缓存修复
+
+提交：`fb99ba6`
+
+**问题**
+- `push2*` 行情主机从本机连接全部断开，原逻辑只在同一主机重试 5 次，模块直接为空。
+- 缓存按模块行判断有效期，命中时可能只含部分模块，旧逻辑直接返回残缺快照，页面长期空白。
+
+**改动文件**
+- `backend/app/adapters/eastmoney.py`
+- `backend/app/adapters/registry.py`
+- `backend/app/services/collector.py`
+- `frontend/js/app.js`
+
+**变更**
+- 行情接口改为多主机轮换（push2 / 82.push2 / push2delay / push2his）+ 主机级熔断（冷却 90 秒）+ 8 秒独立超时；
+  冷启动失败耗时 32s → 16s，熔断期内 0.7s。
+- 缓存命中但缺模块时按模块补采并合并回缓存，不再返回残缺快照。
+- 模块已被备用源补齐时，移除主数据源对应的失败提示。
+- 行情 / 日线 / 财务快照为空时显示原因与「重新采集」按钮。
+- 修复为未请求模块创建协程导致的 `coroutine was never awaited` 告警。
+
+---
+
+## v0.2.0 · 2026-12-07 · 榜单引擎、政策雷达与买入评估
+
+提交：`817459c`
+
+**改动文件**
+- 新增 `backend/app/services/recommender.py`、`policy.py`、`research.py`、`verdict.py`
+- 新增 `backend/app/data/policy_themes.json`
+- `backend/app/adapters/eastmoney.py`、`registry.py`、`models/schemas.py`、`services/store.py`、`api/routes.py`
+- `frontend/index.html`、`js/app.js`、`css/app.css`
+- `README.md`、`docs/ADAPTERS.md` 等配置与文档
+
+**变更**
+- `recommender.py`：全市场样本池（行情快照 + 全市场财报指标 + 基金排行）、分位打分、政策主题加权，
+  输出潜力 20 / 老牌 20 / 综合 Top5 与规则化入场策略。
+- `policy.py`：中国政府网最新政策 + 财经新政资讯采集，按主题匹配受影响行业与标的。
+- `research.py` + `verdict.py`：评估前先采集资讯情绪、研报评级、国家政策，再与财务评分动态加权
+  （只对采到数据的维度加权并归一化）；基金结合前十大持仓行业做政策关联；演示数据直接 404。
+- 新增接口 `GET /api/picks`（TTL 6h）、`GET /api/policies`（TTL 30min）、`POST /api/verdict`（支持代码或名称）。
+- 前端新增 5 个视图：潜力 20 / 老牌 20 / 综合 Top5 与入场 / 政策雷达 / 买入评估。
+
+---
+
+## v0.1.1 · 2026-12-07 · 缓存与图表修复
+
+提交：`e19b6aa`
+
+**改动文件**
+- `backend/app/services/store.py`
+- `backend/app/adapters/eastmoney.py`
+- `frontend/js/app.js`、`frontend/js/charts.js`
+
+**变更**
+- 缓存快照新增 `meta` 行，保留名称与 `module_sources`，修复读取缓存后字段名与来源丢失。
+- 组合图右轴改用统一数字格式化，边缘标签按位置自适应对齐。
+- 过滤行情异动类数字堆砌资讯，提升资讯模块可读性。
+
+---
+
+## v0.1.0 · 2026-12-07 · 首版
+
+提交：`5b2d3d5`（33 个文件，约 6700 行）
+
+**变更**
+- FastAPI + 可插拔适配器（Capability 能力声明 + Registry 选源降级）架构。
+- 东方财富（主）/ 腾讯证券（备）/ Tushare（可选）/ 演示（兜底）数据源。
+- `DatasetBundle` 统一数据契约 + SQLite 原生 SQL 缓存。
+- 原生 JS 前端：标的检索、个股研判（概览 / 报表 / 财务 / 公告 / 资讯 / 结论）、
+  基金分析（概况 / 净值 / 持仓 / 资讯 / 结论）、自选库、数据源状态。
+- 五维财务评分、杜邦分解、风险规则、基金风险指标。
+- 自绘 SVG 图表，无第三方前端依赖。

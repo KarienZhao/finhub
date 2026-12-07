@@ -205,6 +205,19 @@ uvicorn app.main:app --reload --port 8100
 
 ---
 
+## 版本与回退
+
+每次同步到 GitHub 的改动都对应一个明确的提交和 `vX.Y.Z` 版本标签，
+变更记录见 [CHANGELOG.md](CHANGELOG.md)，回退操作见 [docs/RELEASE.md](docs/RELEASE.md)。
+
+```bash
+git log --oneline --decorate   # 查看提交与版本标签
+git tag -n                     # 列出所有版本
+git revert <提交号>            # 安全撤销某个版本（不改写历史）
+```
+
+---
+
 ## License
 
 [MIT](LICENSE)
