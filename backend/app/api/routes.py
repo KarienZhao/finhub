@@ -20,7 +20,7 @@ from ..models.schemas import (
     WatchCreate,
     WatchUpdate,
 )
-from ..services import collector, policy, recommender, store, verdict, watchlist
+from ..services import collector, policy, recommender, resolver, store, verdict, watchlist
 
 logger = logging.getLogger(__name__)
 
@@ -69,9 +69,13 @@ async def search(
     q: str = Query(..., min_length=1, max_length=50),
     asset_type: AssetType = "stock",
 ) -> dict[str, Any]:
-    """按关键词 / 代码检索标的。"""
-    refs = await registry.search(q, asset_type)
-    return {"query": q, "asset_type": asset_type, "items": [r.model_dump() for r in refs]}
+    """按关键词 / 代码检索标的（别名展开 + 去噪 + 相关度排序）。"""
+    items = await resolver.search_suggest(q, asset_type)
+    return {
+        "query": q,
+        "asset_type": asset_type,
+        "items": [r.model_dump() for r in items],
+    }
 
 
 # ---------------------------------------------------------------------- 分析
@@ -79,9 +83,24 @@ async def search(
 
 @router.post("/analyze")
 async def analyze(req: AnalyzeRequest) -> dict[str, Any]:
-    """执行一次完整分析。"""
+    """执行一次完整分析。输入代码、名称或常见简称均可。"""
     try:
-        return await collector.run_analyze(req)
+        resolved = await resolver.resolve(req.code, req.asset_type)
+        if resolved is None:
+            label = "基金" if req.asset_type == "fund" else "股票"
+            raise HTTPException(
+                status_code=404,
+                detail=f"未找到与「{req.code}」匹配的{label}，请确认名称或改用 6 位代码。",
+            )
+        # 用规范代码分析；记录解析得到的标准名，供标题/搜索框替换与任务历史使用
+        req = req.model_copy(update={"code": resolved.code})
+        result = await collector.run_analyze(req, resolved_name=resolved.name)
+        result["query"] = req.code
+        result["canonical_name"] = resolved.name
+        result["resolve_via"] = resolved.via
+        return result
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
@@ -264,43 +283,22 @@ async def get_policies(refresh: bool = False) -> dict[str, Any]:
 # ---------------------------------------------------------------------- 买入评估
 
 
-def _pick_ref(refs: list[Any], keyword: str) -> Any:
-    """名称检索命中多个时，优先取名称完全一致、其次 A 类份额、再次无份额后缀的。"""
-    exact = [ref for ref in refs if ref.name == keyword]
-    if exact:
-        return exact[0]
-
-    def rank(ref: Any) -> int:
-        name = ref.name or ""
-        if name.endswith("A"):
-            return 0
-        if name and name[-1].isascii() and name[-1].isalpha():
-            return 2
-        return 1
-
-    return sorted(refs, key=rank)[0]
-
-
 @router.post("/verdict")
 async def post_verdict(
     asset_type: AssetType = "stock",
     code: str = Query(..., min_length=1, max_length=40),
 ) -> dict[str, Any]:
-    """输入代码或名称，返回「是否值得买」的规则化评估。"""
+    """输入代码、名称或常见简称，返回「是否值得买」的规则化评估。"""
     raw = code.strip()
     label = "基金" if asset_type == "fund" else "股票"
     try:
-        resolved = raw
-        if not raw.isdigit():
-            # 允许直接输入名称，如「贵州茅台」「易方达优质精选」
-            refs = await registry.search(raw, asset_type)
-            if not refs:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"未找到与「{raw}」匹配的{label}，请确认名称或改用代码。",
-                )
-            resolved = _pick_ref(refs, raw).code
-        return await verdict.build_verdict(asset_type, resolved)
+        resolved = await resolver.resolve(raw, asset_type)
+        if resolved is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"未找到与「{raw}」匹配的{label}，请确认名称或改用 6 位代码。",
+            )
+        return await verdict.build_verdict(asset_type, resolved.code)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001

@@ -115,12 +115,14 @@ def _merge_modules(bundle: DatasetBundle, extra: DatasetBundle, datasets: list[s
     return filled
 
 
-async def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
+async def run_analyze(
+    req: AnalyzeRequest, resolved_name: str = ""
+) -> dict[str, Any]:
     """执行一次完整分析，返回给前端的响应体。"""
     code = req.code.strip()
     datasets = FUND_DATASETS if req.asset_type == "fund" else STOCK_DATASETS
     periods = min(req.periods, settings.MAX_PERIODS)
-    job_id = create_job(req.asset_type, code)
+    job_id = create_job(req.asset_type, code, resolved_name)
 
     bundle: DatasetBundle | None = None
     cached_at = ""
@@ -198,7 +200,7 @@ async def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
         "job_id": job_id,
         "asset_type": req.asset_type,
         "code": code,
-        "name": bundle.name,
+        "name": bundle.name or resolved_name,
         "source_name": bundle.source_name,
         "is_demo": bundle.source_name == "内置演示数据",
         "from_cache": from_cache,

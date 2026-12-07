@@ -131,7 +131,7 @@
               type="text"
               id="searchInput"
               class="input"
-              placeholder="输入代码或名称，如 600519 / 茅台 / 000001"
+              placeholder="输入代码、名称或简称，如 600519 / 宁德时代 / 宁王"
               autocomplete="off"
             />
             <div class="suggest" id="suggest" hidden></div>
@@ -175,14 +175,15 @@
         <div class="eyebrow">HOME</div>
         <h1 class="title">首页</h1>
         <p class="lead">
-          输入股票 / 基金代码或名称开始分析。分析结果按模块拆开呈现：
-          概览与行情、三大报表、财务分析、年报与公告、财经资讯、研判结论。
+          输入股票 / 基金代码、名称或常见简称开始分析（如 600519、宁德时代、宁王），
+          会自动匹配到规范标的；分析结果按模块拆开呈现：概览与行情、三大报表、
+          财务分析、年报与公告、财经资讯、研判结论。
         </p>
 
         <div class="card">
           <h2 class="card__title">快速示例</h2>
           <div class="chips" id="quickChips"></div>
-          <p class="hint">点击示例即可直接分析；也可以在上方搜索框输入任意 A 股或基金代码。</p>
+          <p class="hint">点击示例即可直接分析；也可输入代码、全称或简称，检索结果已过滤权证与美股噪音。</p>
         </div>
 
         <div class="card">

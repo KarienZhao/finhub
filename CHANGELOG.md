@@ -5,6 +5,29 @@
 
 ---
 
+## v0.3.1 · 2026-12-07 · 检索精准化与名称规范化
+
+提交：以 Git 标签 `v0.3.1` 为准（`git rev-parse v0.3.1` 可查看完整提交号）
+
+**改动文件**
+- `backend/app/services/resolver.py`（新增）、`backend/app/api/routes.py`
+- `backend/app/services/collector.py`
+- `frontend/index.html`、`frontend/js/app.js`
+- `README.md`
+
+**变更**
+- 新增统一标的解析层 `resolver.py`：简称 / 俗称 → 标准名称（宁王 → 宁德时代），
+  代码 → 官方标准全名（600519 → 贵州茅台），检索结果去噪与相关度排序。
+- 检索去噪：剔除权证、牛熊证、美股期权、杠杆 ETF、港股衍生品；股票检索只认
+  沪深北 A 股代码段（排除 ETF / LOF / REIT / 指数），基金 A 类份额优先。
+- `GET /api/search` 支持别名展开（输入「宁王」即可联想出 300750）。
+- `POST /api/analyze` 支持直接输入名称 / 简称，自动解析成规范代码再分析；
+  响应新增 `canonical_name` / `resolve_via`，任务历史记录标准名称。
+- `POST /api/verdict` 复用统一解析层，简称输入同样可用。
+- 前端：分析完成后搜索框自动回显官方标准全名；首页与输入框提示文案说明支持简称。
+
+---
+
 ## v0.3.0 · 2026-12-07 · 任务历史分页与一键清空
 
 提交：以 Git 标签 `v0.3.0` 为准（`git rev-parse v0.3.0` 可查看完整提交号）

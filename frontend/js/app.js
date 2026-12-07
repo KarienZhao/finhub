@@ -521,8 +521,8 @@
       node.classList.toggle('is-active', node.getAttribute('data-asset') === asset);
     });
     $('searchInput').placeholder = asset === 'fund'
-      ? '输入基金代码或名称，如 000001 / 华夏成长'
-      : '输入股票代码或名称，如 600519 / 茅台';
+      ? '输入基金代码、名称或简称，如 110011 / 易方达优质精选'
+      : '输入股票代码、名称或简称，如 600519 / 宁德时代 / 宁王';
   }
 
   // ---------------------------------------------------------------- 检索
@@ -563,6 +563,11 @@
       body: JSON.stringify({ asset_type: assetType, code: code, periods: 24, refresh: !!refresh })
     }).then(function (data) {
       state.data = data;
+      // 搜索框替换成官方标准全名（用户输入代码或简称后，回显规范名称）
+      var canonical = data.canonical_name || data.name;
+      if (canonical && canonical !== code) {
+        $('searchInput').value = canonical;
+      }
       // 地址栏同步成可分享的深链接
       if (window.history && window.history.replaceState) {
         window.history.replaceState(

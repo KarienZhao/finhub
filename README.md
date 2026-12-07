@@ -41,7 +41,7 @@ uvicorn app.main:app --reload --port 8100
 
 | 模块 | 内容 |
 |---|---|
-| 首页（标的检索） | 按代码 / 名称检索股票与基金，支持联想与快速示例 |
+| 首页（标的检索） | 按代码 / 名称 / 简称检索股票与基金，联想自动去噪排序；分析后回显官方标准全名 |
 | 概览与行情 | 实时价格、涨跌幅、PE / PB、市值、成交额、前复权日线、关键财务快照 |
 | 三大报表 | 利润表 / 资产负债表 / 现金流量表，可切换「仅年报 / 全部报告期」 |
 | 财务分析 | 五维评分（盈利 / 成长 / 偿债 / 营运 / 现金流）、杜邦分解、核心指标趋势、比率明细 |
@@ -101,7 +101,8 @@ finhub/
 │   │   ├── core/              # 配置、SQLite
 │   │   ├── data/policy_themes.json  # 政策主题配置（关键词 / 权重 / 依据）
 │   │   ├── models/schemas.py  # 统一数据模型（DatasetBundle 等）
-│   │   └── services/          # 存储缓存、分析引擎、榜单、政策、评估采集、编排、自选库
+│   │   └── services/          # 存储缓存、分析引擎、榜单、政策、评估采集、标的解析、编排、自选库
+│   │       └── resolver.py    # 统一标的解析：简称→标准名、去噪排序、代码→全名
 │   └── requirements.txt
 ├── frontend/                  # 原生 JS，无构建步骤
 │   ├── index.html
@@ -117,6 +118,11 @@ finhub/
 `reports` / `news` / `fund_profile` / `fund_nav` / `fund_holdings`）。
 上层业务（缓存、分析、评分、自选库）只依赖这个模型，不关心数据来自哪个上游。
 因此新增数据源时只需写一个适配器，前端无需改代码 —— 可用模块由 `GET /api/meta` 动态下发。
+
+**标的解析**：`services/resolver.py` 是检索、分析、买入评估共用的入口，负责把用户输入
+（代码 / 名称 / 简称如「宁王」）解析成唯一规范标的，并过滤权证、美股期权、杠杆 ETF、
+场内基金与港股衍生品等噪音，按相关度排序（基金 A 类优先）。输入的简称或代码在分析
+完成后会回显为官方标准全名。别名表在 `resolver.py` 顶部的 `ALIASES` 中维护。
 
 ---
 
@@ -168,15 +174,15 @@ finhub/
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/meta` | 标的类型、模块、报告期选项、数据源能力清单 |
 | GET | `/api/sources` | 数据源状态与缓存概览 |
-| GET | `/api/search?q=&asset_type=` | 标的检索 |
-| POST | `/api/analyze` | 执行一次完整分析（`refresh=true` 绕过缓存） |
+| GET | `/api/search?q=&asset_type=` | 标的检索；支持别名（宁王→宁德时代），已去噪并排序 |
+| POST | `/api/analyze` | 执行一次完整分析；`code` 可为代码、名称或简称（`refresh=true` 绕过缓存） |
 | GET | `/api/jobs?limit=&offset=` | 分析任务历史，分页返回 `total / page / pages` |
 | DELETE | `/api/jobs` | 一键清空分析任务历史（不影响缓存与分析结果） |
 | DELETE | `/api/cache/{asset_type}/{code}` | 清除某个标的的缓存 |
 | GET | `/api/news?asset_type=&code=` | 已采集的资讯 |
 | GET | `/api/picks?refresh=true` | 潜力 20 / 老牌 20 / 综合 Top5、市场走向、政策主题映射与样本池（缓存 6 小时） |
 | GET | `/api/policies?refresh=true` | 最新政策与财经新政，含对行业 / 标的的影响（缓存 30 分钟） |
-| POST | `/api/verdict?asset_type=&code=` | 买入评估；`code` 可为代码或名称 |
+| POST | `/api/verdict?asset_type=&code=` | 买入评估；`code` 可为代码、名称或简称 |
 | GET / POST | `/api/watchlist` | 自选库列表 / 加入自选 |
 | PATCH / DELETE | `/api/watchlist/{asset_type}/{code}` | 更新 / 移出自选 |
 
