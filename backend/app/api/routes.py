@@ -90,9 +90,26 @@ async def analyze(req: AnalyzeRequest) -> dict[str, Any]:
 
 
 @router.get("/jobs")
-async def get_jobs(limit: int = Query(default=20, ge=1, le=100)) -> dict[str, Any]:
-    """分析任务历史。"""
-    return {"jobs": collector.list_jobs(limit)}
+async def get_jobs(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    """分析任务历史（分页）。"""
+    total = collector.count_jobs()
+    return {
+        "jobs": collector.list_jobs(limit, offset),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "page": offset // limit + 1,
+        "pages": max(1, (total + limit - 1) // limit),
+    }
+
+
+@router.delete("/jobs")
+async def delete_jobs() -> dict[str, Any]:
+    """清空分析任务历史（不影响缓存与分析结果）。"""
+    return {"deleted": collector.clear_jobs()}
 
 
 @router.get("/jobs/{job_id}")

@@ -54,12 +54,24 @@ def get_job(job_id: int) -> dict[str, Any] | None:
     return row_to_dict(row)
 
 
-def list_jobs(limit: int = 20) -> list[dict[str, Any]]:
+def count_jobs() -> int:
+    with db_session() as conn:
+        row = conn.execute("SELECT COUNT(*) AS n FROM jobs").fetchone()
+    return int(row["n"] if row else 0)
+
+
+def list_jobs(limit: int = 20, offset: int = 0) -> list[dict[str, Any]]:
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT * FROM jobs ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)
         ).fetchall()
     return [row_to_dict(row) or {} for row in rows]
+
+
+def clear_jobs() -> int:
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM jobs")
+    return int(cur.rowcount or 0)
 
 
 def _module_count(bundle: DatasetBundle) -> int:

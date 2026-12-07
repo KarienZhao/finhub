@@ -27,7 +27,9 @@
     policyFilter: 'all',
     verdict: null,
     verdictAsset: 'stock',
-    deepView: ''
+    deepView: '',
+    jobPage: 1,
+    jobPages: 1
   };
 
   var STATEMENT_TITLES = { income: '利润表', balance: '资产负债表', cashflow: '现金流量表' };
@@ -168,7 +170,8 @@
     var view = params.get('view') || '';
     var code = (params.get('code') || params.get('q') || '').trim();
     if (!code) {
-      if (PICKS_VIEWS[view]) showView(view);
+      // 任何存在的视图都允许直接通过 ?view=xxx 打开，不再局限于榜单视图
+      if (view && document.getElementById('view-' + view)) showView(view);
       return;
     }
     var asset = params.get('asset') === 'fund' ? 'fund' : 'stock';
@@ -328,6 +331,39 @@
     $('btnPlaceholderSearch').addEventListener('click', function () {
       navigate('search');
       setTimeout(function () { $('searchInput').focus(); }, 80);
+    });
+
+    // 一键清空任务历史
+    $('btnClearJobs').addEventListener('click', function () {
+      if (!window.confirm('确定清空全部分析任务记录吗？此操作不可恢复。')) return;
+      api('/api/jobs', { method: 'DELETE' }).then(function (data) {
+        state.jobPage = 1;
+        loadJobs(1);
+        toast('已清空 ' + (data.deleted || 0) + ' 条任务记录');
+      }).catch(function (err) { toast(err.message, true); });
+    });
+
+    // 任务历史分页：首页 / 上一页 / 下一页 / 尾页 / 指定页
+    $('jobPager').addEventListener('click', function (event) {
+      var btn = event.target.closest('[data-job-page]');
+      if (btn && !btn.disabled) {
+        loadJobs(parseInt(btn.getAttribute('data-job-page'), 10));
+        return;
+      }
+      if (event.target.closest('#jobPageGo')) {
+        var value = parseInt($('jobPageInput').value, 10);
+        if (!value || value < 1 || value > state.jobPages) {
+          toast('请输入 1 到 ' + state.jobPages + ' 之间的页码', true);
+          return;
+        }
+        loadJobs(value);
+      }
+    });
+    $('jobPager').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && event.target.id === 'jobPageInput') {
+        event.preventDefault();
+        $('jobPageGo').click();
+      }
     });
 
     // 榜单：股票 / 基金切换
@@ -1509,11 +1545,19 @@
         '<p class="hint">本地缓存快照：' + (data.cache.total || 0) + ' 条，最近更新 ' + esc(data.cache.latest || '—') + '。</p>';
     }).catch(function (err) { toast(err.message, true); });
 
-    api('/api/jobs?limit=20').then(function (data) {
+    loadJobs(state.jobPage || 1);
+  }
+
+  function loadJobs(page) {
+    var limit = 20;
+    api('/api/jobs?limit=' + limit + '&offset=' + ((page - 1) * limit)).then(function (data) {
       var jobs = data.jobs || [];
-      $('jobCount').textContent = jobs.length + ' 条';
+      state.jobPage = data.page;
+      state.jobPages = data.pages;
+      $('jobCount').textContent = '共 ' + (data.total || 0) + ' 条';
       if (!jobs.length) {
         $('jobTable').innerHTML = '<div class="empty">暂无任务记录</div>';
+        $('jobPager').innerHTML = '';
         return;
       }
       var body = jobs.map(function (j) {
@@ -1525,6 +1569,18 @@
       }).join('');
       $('jobTable').innerHTML = '<table class="table"><thead><tr><th>ID</th><th>类型</th><th>代码</th><th>名称</th>' +
         '<th>状态</th><th>模块数</th><th>数据源</th><th>时间</th></tr></thead><tbody>' + body + '</tbody></table>';
+
+      var first = data.page === 1;
+      var last = data.page === data.pages;
+      $('jobPager').innerHTML =
+        '<span class="pager__info">第 ' + data.page + ' / ' + data.pages + ' 页，共 ' + data.total + ' 条</span>' +
+        '<button class="pager__btn" data-job-page="1"' + (first ? ' disabled' : '') + '>首页</button>' +
+        '<button class="pager__btn" data-job-page="' + Math.max(1, data.page - 1) + '"' + (first ? ' disabled' : '') + '>上一页</button>' +
+        '<button class="pager__btn" data-job-page="' + Math.min(data.pages, data.page + 1) + '"' + (last ? ' disabled' : '') + '>下一页</button>' +
+        '<button class="pager__btn" data-job-page="' + data.pages + '"' + (last ? ' disabled' : '') + '>尾页</button>' +
+        '<span class="pager__jump">跳至 <input id="jobPageInput" class="pager__input" type="number" min="1" max="' +
+        data.pages + '" value="' + data.page + '" aria-label="页码" /> / ' + data.pages + ' 页' +
+        '<button class="pager__btn" id="jobPageGo">跳转</button></span>';
     }).catch(function () {});
   }
 

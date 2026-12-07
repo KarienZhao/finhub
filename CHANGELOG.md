@@ -5,6 +5,26 @@
 
 ---
 
+## v0.3.0 · 2026-12-07 · 任务历史分页与一键清空
+
+提交：以 Git 标签 `v0.3.0` 为准（`git rev-parse v0.3.0` 可查看完整提交号）
+
+**改动文件**
+- `backend/app/services/collector.py`、`backend/app/api/routes.py`
+- `frontend/index.html`、`frontend/js/app.js`、`frontend/css/app.css`
+- `README.md`
+
+**变更**
+- `GET /api/jobs` 支持 `limit` / `offset` 分页，返回 `total / page / pages`；
+  新增 `DELETE /api/jobs` 一键清空任务历史（只删日志，不影响缓存与分析结果）。
+- 分析任务历史每页 20 条，提供首页 / 上一页 / 下一页 / 尾页按钮、
+  页码输入框与跳转（回车也可提交），越界页码给出提示；首页/末页时对应按钮禁用。
+- 任务历史卡片新增「清空记录」按钮，二次确认后执行并提示删除条数。
+- 侧边栏「标的检索」更名为「首页」，页面标题同步修改。
+- 修复 `?view=xxx` 深链接仅支持榜单视图的问题，现在任意已有视图都能直接打开。
+
+---
+
 ## v0.2.3 · 2026-12-07 · 版本治理与回退机制
 
 提交：以 Git 标签 `v0.2.3` 为准（`git rev-parse v0.2.3` 可查看完整提交号）

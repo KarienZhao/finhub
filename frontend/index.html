@@ -17,8 +17,8 @@
           <div class="nav__item" data-view="search">
             <span class="nav__icon">⌕</span>
             <span class="nav__text">
-              <strong>标的检索</strong>
-              <small>股票 · 基金 · 代码</small>
+              <strong>首页</strong>
+              <small>检索 · 分析入口</small>
             </span>
             <span class="badge badge--ghost">HOME</span>
           </div>
@@ -172,8 +172,8 @@
 
       <!-- ============ 视图：检索 ============ -->
       <section class="view is-active" id="view-search">
-        <div class="eyebrow">SEARCH</div>
-        <h1 class="title">标的检索</h1>
+        <div class="eyebrow">HOME</div>
+        <h1 class="title">首页</h1>
         <p class="lead">
           输入股票 / 基金代码或名称开始分析。分析结果按模块拆开呈现：
           概览与行情、三大报表、财务分析、年报与公告、财经资讯、研判结论。
@@ -426,9 +426,13 @@
         <div class="card">
           <div class="card__head">
             <h2>分析任务历史</h2>
-            <span class="count" id="jobCount">0 条</span>
+            <div class="card__head-actions">
+              <span class="count" id="jobCount">0 条</span>
+              <button class="btn btn--outline btn--sm" id="btnClearJobs">清空记录</button>
+            </div>
           </div>
           <div class="table-wrap" id="jobTable"></div>
+          <div class="pager" id="jobPager"></div>
         </div>
       </section>
 
