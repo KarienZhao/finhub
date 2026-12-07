@@ -283,7 +283,11 @@
         <div class="card card--results">
           <div class="results__head">
             <h2>定期报告与公告</h2>
-            <span class="count" id="reportCount">0 条</span>
+            <div class="results__tools">
+              <span class="count" id="reportCount">0 条</span>
+              <button class="btn btn--outline btn--sm" id="btnDownloadSelected" disabled>下载选中 (0)</button>
+              <button class="btn btn--outline btn--sm" id="btnDownloadAll">下载当前列表</button>
+            </div>
           </div>
           <div class="results" id="reportList"></div>
         </div>

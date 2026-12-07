@@ -15,6 +15,7 @@
     statement: 'income',
     periodMode: 'annual',
     reportCategory: '全部',
+    reportSelected: {},   // art_code -> true，批量下载的勾选状态
     klineRange: 120,
     navRange: 250,
     trend: 'revenue',
@@ -142,6 +143,27 @@
         });
       }
       return resp.json();
+    });
+  }
+
+  // 二进制下载：请求接口拿到 blob 后触发浏览器保存（带中文文件名）
+  function downloadBlob(url, options, filename) {
+    return fetch(url, options).then(function (resp) {
+      if (!resp.ok) {
+        return resp.json().catch(function () { return {}; }).then(function (body) {
+          throw new Error(body.detail || ('下载失败：' + resp.status));
+        });
+      }
+      return resp.blob().then(function (blob) {
+        var objectUrl = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = objectUrl;
+        a.download = filename || 'download';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 2000);
+      });
     });
   }
 
@@ -451,6 +473,21 @@
       state.reportCategory = tab.getAttribute('data-category');
       renderReports();
     });
+    // 公告勾选 / 批量下载
+    $('reportList').addEventListener('change', function (event) {
+      var box = event.target.closest('.report-check');
+      if (!box) return;
+      var art = box.getAttribute('data-art');
+      if (box.checked) state.reportSelected[art] = true;
+      else delete state.reportSelected[art];
+      updateDownloadButtons();
+    });
+    $('btnDownloadSelected').addEventListener('click', function () {
+      batchDownload(Object.keys(state.reportSelected).filter(function (k) { return state.reportSelected[k]; }));
+    });
+    $('btnDownloadAll').addEventListener('click', function () {
+      batchDownload(currentReports().map(function (r) { return r.art_code; }).filter(Boolean));
+    });
     $('klineRange').addEventListener('click', function (event) {
       var btn = event.target.closest('[data-range]');
       if (!btn) return;
@@ -563,6 +600,7 @@
       body: JSON.stringify({ asset_type: assetType, code: code, periods: 24, refresh: !!refresh })
     }).then(function (data) {
       state.data = data;
+      state.reportSelected = {};
       // 搜索框替换成官方标准全名（用户输入代码或简称后，回显规范名称）
       var canonical = data.canonical_name || data.name;
       if (canonical && canonical !== code) {
@@ -928,14 +966,82 @@
     }
     $('reportList').innerHTML = list.map(function (r) {
       var link = r.pdf_url || r.url;
-      return '<div class="item"><div class="item__body">' +
-        '<div class="item__meta"><span class="tag-category' + (r.is_annual ? ' is-annual' : '') + '">' + esc(r.category) + '</span>' +
+      var canDownload = !!r.art_code;
+      var checked = !!state.reportSelected[r.art_code] ? ' checked' : '';
+      var box = canDownload
+        ? '<input type="checkbox" class="report-check" data-art="' + esc(r.art_code) + '"' + checked + ' aria-label="选择下载" />'
+        : '';
+      var actions = '<div class="item__actions">';
+      if (canDownload) {
+        actions += '<a class="btn btn--outline btn--sm" href="/api/report/download?art_code=' +
+          encodeURIComponent(r.art_code) + '&name=' + encodeURIComponent(r.title) +
+          '" download title="下载 PDF">下载 PDF</a>';
+      }
+      if (link) {
+        actions += '<a class="btn btn--outline btn--sm" href="' + esc(link) +
+          '" target="_blank" rel="noopener">' + (r.pdf_url ? '打开' : '查看') + '</a>';
+      }
+      actions += '</div>';
+      return '<div class="item item--selectable"><div class="item__body">' + box +
+        '<div style="min-width:0"><div class="item__meta"><span class="tag-category' + (r.is_annual ? ' is-annual' : '') + '">' + esc(r.category) + '</span>' +
         '<span>' + esc(r.date) + '</span></div>' +
         '<h3 class="item__title">' + (link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener">' + esc(r.title) + '</a>' : esc(r.title)) + '</h3>' +
-        '</div>' +
-        (link ? '<div class="item__actions"><a class="btn btn--outline btn--sm" href="' + esc(link) + '" target="_blank" rel="noopener">' + (r.pdf_url ? '打开 PDF' : '查看') + '</a></div>' : '') +
-        '</div>';
+        '</div></div>' + actions + '</div>';
     }).join('');
+    updateDownloadButtons();
+  }
+
+  function currentReports() {
+    if (!state.data) return [];
+    var reports = state.data.bundle.reports || [];
+    return state.reportCategory === '全部'
+      ? reports
+      : reports.filter(function (r) { return r.category === state.reportCategory; });
+  }
+
+  function updateDownloadButtons() {
+    var selected = Object.keys(state.reportSelected).filter(function (k) { return state.reportSelected[k]; });
+    var btnSelected = $('btnDownloadSelected');
+    if (btnSelected) {
+      btnSelected.disabled = selected.length === 0;
+      btnSelected.textContent = '下载选中 (' + selected.length + ')';
+    }
+    var btnAll = $('btnDownloadAll');
+    if (btnAll) {
+      var count = currentReports().filter(function (r) { return !!r.art_code; }).length;
+      btnAll.disabled = count === 0;
+      btnAll.textContent = '下载当前列表 (' + count + ')';
+    }
+  }
+
+  function batchDownload(codes) {
+    var reports = currentReports().filter(function (r) { return codes.indexOf(r.art_code) !== -1; });
+    if (!reports.length) { toast('没有可下载的公告', true); return; }
+    if (reports.length > 60) { toast('一次最多下载 60 份，请缩小筛选范围', true); return; }
+    var btn = $('btnDownloadSelected');
+    var original = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '打包中…'; }
+    toast('正在打包 ' + reports.length + ' 份 PDF…');
+    downloadBlob(
+      '/api/report/download/batch',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: reports.map(function (r) {
+            return { art_code: r.art_code, name: r.title || r.date || r.art_code };
+          })
+        })
+      },
+      'finhub_reports_' + reports.length + '.zip'
+    ).then(function () {
+      toast('已下载 ' + reports.length + ' 份 PDF');
+    }).catch(function (err) {
+      toast(err.message, true);
+    }).finally(function () {
+      if (btn) { btn.textContent = original; }
+      updateDownloadButtons();
+    });
   }
 
   // ---------------------------------------------------------------- 资讯

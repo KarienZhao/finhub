@@ -4,7 +4,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 
 from ..adapters.eastmoney import STATEMENT_LABELS
 from ..adapters.registry import registry
@@ -17,10 +19,20 @@ from ..models.schemas import (
     WATCH_STATUS_LABELS,
     AnalyzeRequest,
     AssetType,
+    ReportBatchDownload,
     WatchCreate,
     WatchUpdate,
 )
-from ..services import collector, policy, recommender, resolver, store, verdict, watchlist
+from ..services import (
+    collector,
+    policy,
+    recommender,
+    report_download,
+    resolver,
+    store,
+    verdict,
+    watchlist,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -304,3 +316,42 @@ async def post_verdict(
     except Exception as exc:  # noqa: BLE001
         logger.exception("买入评估失败")
         raise HTTPException(status_code=502, detail=f"买入评估失败：{exc}") from exc
+
+
+# ---------------------------------------------------------------------- PDF 下载
+
+
+@router.get("/report/download")
+async def download_report(
+    art_code: str = Query(..., min_length=1, max_length=64),
+    name: str = Query(default="", max_length=200),
+) -> Any:
+    """下载单份公告 PDF（服务端流式代理，带规范文件名）。"""
+    try:
+        filename = report_download.clean_filename(name, art_code)
+        return await report_download.stream_pdf(art_code, filename)
+    except (ValueError, httpx.HTTPError) as exc:
+        raise HTTPException(status_code=404, detail=f"PDF 下载失败：{exc}") from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("PDF 下载失败")
+        raise HTTPException(status_code=502, detail=f"PDF 下载失败：{exc}") from exc
+
+
+@router.post("/report/download/batch")
+async def download_reports_batch(req: ReportBatchDownload) -> Any:
+    """批量下载公告 PDF，打包成 zip。"""
+    try:
+        payload = await report_download.build_zip([i.model_dump() for i in req.items])
+        from urllib.parse import quote
+
+        fname = quote(f"finhub_reports_{len(req.items)}.pdf.zip")
+        return StreamingResponse(
+            iter([payload]),
+            media_type="application/zip",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{fname}"},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("批量下载失败")
+        raise HTTPException(status_code=502, detail=f"批量下载失败：{exc}") from exc

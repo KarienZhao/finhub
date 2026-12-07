@@ -5,6 +5,27 @@
 
 ---
 
+## v0.3.2 · 2026-12-07 · 公告 PDF 下载
+
+提交：以 Git 标签 `v0.3.2` 为准（`git rev-parse v0.3.2` 可查看完整提交号）
+
+**改动文件**
+- `backend/app/services/report_download.py`（新增）、`backend/app/api/routes.py`
+- `backend/app/models/schemas.py`
+- `frontend/index.html`、`frontend/js/app.js`、`frontend/css/app.css`
+- `README.md`
+
+**变更**
+- 新增 `services/report_download.py`：服务端流式代理上游 PDF，设置
+  `Content-Disposition: attachment`，文件名取公告标题并清洗非法字符；
+  接口只收公告编号，URL 由服务端拼接，防止 SSRF。
+- `GET /api/report/download` 下载单份 PDF；`POST /api/report/download/batch`
+  批量打包 zip（最多 60 份，部分失败时包内附说明）。
+- 前端「年报与公告」每条公告新增复选框与「下载 PDF」按钮，顶部提供
+  「下载选中」「下载当前列表」，带打包进度与失败提示。
+
+---
+
 ## v0.3.1 · 2026-12-07 · 检索精准化与名称规范化
 
 提交：以 Git 标签 `v0.3.1` 为准（`git rev-parse v0.3.1` 可查看完整提交号）

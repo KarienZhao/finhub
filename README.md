@@ -45,7 +45,7 @@ uvicorn app.main:app --reload --port 8100
 | 概览与行情 | 实时价格、涨跌幅、PE / PB、市值、成交额、前复权日线、关键财务快照 |
 | 三大报表 | 利润表 / 资产负债表 / 现金流量表，可切换「仅年报 / 全部报告期」 |
 | 财务分析 | 五维评分（盈利 / 成长 / 偿债 / 营运 / 现金流）、杜邦分解、核心指标趋势、比率明细 |
-| 年报与公告 | 定期报告与公告清单，按类别筛选，年报可直接打开 PDF |
+| 年报与公告 | 定期报告与公告清单，按类别筛选；支持单份下载 PDF、勾选批量打包下载 |
 | 财经资讯 | 采集网页财经内容并去重落库，可回看历史 |
 | 研判结论 | 亮点、风险提示、综合评级，一键沉淀到自选 |
 | 基金分析 | 基金概况、阶段收益、净值走势、风险指标、前十大持仓 |
@@ -101,8 +101,9 @@ finhub/
 │   │   ├── core/              # 配置、SQLite
 │   │   ├── data/policy_themes.json  # 政策主题配置（关键词 / 权重 / 依据）
 │   │   ├── models/schemas.py  # 统一数据模型（DatasetBundle 等）
-│   │   └── services/          # 存储缓存、分析引擎、榜单、政策、评估采集、标的解析、编排、自选库
-│   │       └── resolver.py    # 统一标的解析：简称→标准名、去噪排序、代码→全名
+│   │   └── services/          # 存储缓存、分析引擎、榜单、政策、评估采集、标的解析、PDF下载、编排、自选库
+│   │       ├── resolver.py    # 统一标的解析：简称→标准名、去噪排序、代码→全名
+│   │       └── report_download.py  # 公告 PDF 流式代理下载、文件名清洗、zip 打包
 │   └── requirements.txt
 ├── frontend/                  # 原生 JS，无构建步骤
 │   ├── index.html
@@ -123,6 +124,11 @@ finhub/
 （代码 / 名称 / 简称如「宁王」）解析成唯一规范标的，并过滤权证、美股期权、杠杆 ETF、
 场内基金与港股衍生品等噪音，按相关度排序（基金 A 类优先）。输入的简称或代码在分析
 完成后会回显为官方标准全名。别名表在 `resolver.py` 顶部的 `ALIASES` 中维护。
+
+**PDF 下载**：`services/report_download.py` 从服务端流式代理上游公告 PDF，并设
+`Content-Disposition: attachment` 触发浏览器下载，文件名取公告标题（已做非法字符清洗）。
+接口只接收公告编号与股票代码，完整上游 URL 由服务端拼接，不接受用户传入 URL。
+前端可单份下载，也可勾选多条或按当前筛选批量打包为 zip（最多 60 份）。
 
 ---
 
@@ -180,6 +186,8 @@ finhub/
 | DELETE | `/api/jobs` | 一键清空分析任务历史（不影响缓存与分析结果） |
 | DELETE | `/api/cache/{asset_type}/{code}` | 清除某个标的的缓存 |
 | GET | `/api/news?asset_type=&code=` | 已采集的资讯 |
+| GET | `/api/report/download?art_code=&name=` | 下载单份公告 PDF（流式代理，中文文件名） |
+| POST | `/api/report/download/batch` | 批量下载公告 PDF，打包为 zip（最多 60 份） |
 | GET | `/api/picks?refresh=true` | 潜力 20 / 老牌 20 / 综合 Top5、市场走向、政策主题映射与样本池（缓存 6 小时） |
 | GET | `/api/policies?refresh=true` | 最新政策与财经新政，含对行业 / 标的的影响（缓存 30 分钟） |
 | POST | `/api/verdict?asset_type=&code=` | 买入评估；`code` 可为代码、名称或简称 |

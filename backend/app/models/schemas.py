@@ -261,6 +261,19 @@ class AnalyzeRequest(BaseModel):
     refresh: bool = False
 
 
+class ReportDownloadItem(BaseModel):
+    """批量下载中的一条公告。"""
+
+    art_code: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(default="", max_length=200)
+
+
+class ReportBatchDownload(BaseModel):
+    """批量下载公告 PDF 的请求。"""
+
+    items: list[ReportDownloadItem] = Field(..., max_length=60)
+
+
 class WatchCreate(BaseModel):
     """加入自选。"""
 
