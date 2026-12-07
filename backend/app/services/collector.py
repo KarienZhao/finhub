@@ -1,0 +1,149 @@
+"""分析编排：建任务 → 读缓存 / 调适配器 → 落库 → 跑分析 → 更新任务状态。"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from ..adapters.base import FetchContext
+from ..adapters.registry import registry
+from ..core.config import settings
+from ..core.database import db_session, row_to_dict
+from ..models.schemas import (
+    FUND_DATASETS,
+    STOCK_DATASETS,
+    AnalyzeRequest,
+    DatasetBundle,
+)
+from . import analyzer, store
+
+logger = logging.getLogger(__name__)
+
+
+def create_job(asset_type: str, code: str, name: str = "") -> int:
+    """创建一条 pending 状态的分析任务。"""
+    with db_session() as conn:
+        cur = conn.execute(
+            "INSERT INTO jobs (asset_type, code, name, status) VALUES (?, ?, ?, 'pending')",
+            (asset_type, code, name),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def finish_job(
+    job_id: int, *, status: str, total: int, message: str = "", source_name: str = ""
+) -> None:
+    """更新任务终态。"""
+    with db_session() as conn:
+        conn.execute(
+            """
+            UPDATE jobs
+               SET status = ?,
+                   total = ?,
+                   message = ?,
+                   source_name = COALESCE(NULLIF(?, ''), source_name),
+                   finished_at = datetime('now', 'localtime')
+             WHERE id = ?
+            """,
+            (status, total, message, source_name, job_id),
+        )
+
+
+def get_job(job_id: int) -> dict[str, Any] | None:
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return row_to_dict(row)
+
+
+def list_jobs(limit: int = 20) -> list[dict[str, Any]]:
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return [row_to_dict(row) or {} for row in rows]
+
+
+def _module_count(bundle: DatasetBundle) -> int:
+    """统计本次实际拿到内容的模块数。"""
+    return sum(
+        1
+        for value in (
+            bundle.quote,
+            bundle.kline,
+            bundle.indicators,
+            bundle.balance,
+            bundle.income,
+            bundle.cashflow,
+            bundle.reports,
+            bundle.news,
+            bundle.fund_profile,
+            bundle.fund_nav,
+            bundle.fund_holdings,
+        )
+        if value
+    )
+
+
+async def run_analyze(req: AnalyzeRequest) -> dict[str, Any]:
+    """执行一次完整分析，返回给前端的响应体。"""
+    code = req.code.strip()
+    datasets = FUND_DATASETS if req.asset_type == "fund" else STOCK_DATASETS
+    job_id = create_job(req.asset_type, code)
+
+    bundle: DatasetBundle | None = None
+    cached_at = ""
+    from_cache = False
+
+    if not req.refresh:
+        bundle, cached_at = store.load_bundle(req.asset_type, code)
+        from_cache = bundle is not None
+
+    try:
+        if bundle is None:
+            ctx = FetchContext(
+                asset_type=req.asset_type,
+                code=code,
+                periods=min(req.periods, settings.MAX_PERIODS),
+                datasets=datasets,
+            )
+            bundle = await registry.collect(ctx)
+            store.save_bundle(bundle)
+            if bundle.news:
+                store.upsert_news(bundle.news, req.asset_type, code)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("分析任务 %s 失败", job_id)
+        finish_job(job_id, status="failed", total=0, message=str(exc))
+        raise
+
+    analysis = (
+        analyzer.analyze_fund(bundle)
+        if req.asset_type == "fund"
+        else analyzer.analyze_stock(bundle)
+    )
+
+    modules = _module_count(bundle)
+    status = "success" if modules else "empty"
+    message = "；".join(bundle.notes)
+    finish_job(
+        job_id,
+        status=status,
+        total=modules,
+        message=message,
+        source_name=bundle.source_name,
+    )
+
+    return {
+        "job_id": job_id,
+        "asset_type": req.asset_type,
+        "code": code,
+        "name": bundle.name,
+        "source_name": bundle.source_name,
+        "is_demo": bundle.source_name == "内置演示数据",
+        "from_cache": from_cache,
+        "cached_at": cached_at,
+        "status": status,
+        "message": message,
+        "notes": bundle.notes,
+        "modules": modules,
+        "bundle": bundle.model_dump(),
+        "analysis": analysis,
+    }

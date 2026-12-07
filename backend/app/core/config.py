@@ -1,0 +1,72 @@
+"""全局配置。
+
+所有配置项均可通过环境变量覆盖，便于 Docker / CI 部署。
+与 content-hub 保持一致的约定：配置集中在 core/config.py，
+数据目录默认落在 backend/data。
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+# 项目根目录。config.py 位于 backend/app/core/ 下，向上三层即仓库根。
+BASE_DIR = Path(__file__).resolve().parents[3]
+BACKEND_DIR = BASE_DIR / "backend"
+FRONTEND_DIR = BASE_DIR / "frontend"
+DATA_DIR = Path(os.getenv("FINHUB_DATA_DIR", str(BACKEND_DIR / "data")))
+
+
+class Settings:
+    """应用配置。"""
+
+    APP_NAME: str = "FinHub · 基金与股票研判中心"
+    VERSION: str = "0.1.0"
+
+    HOST: str = os.getenv("FINHUB_HOST", "127.0.0.1")
+    PORT: int = int(os.getenv("FINHUB_PORT", "8100"))
+
+    # SQLite 数据库路径
+    DB_PATH: Path = DATA_DIR / "finhub.db"
+
+    # 东方财富公开接口（无需凭据）。仅调用其公开网页/数据接口，不做逆向签名。
+    EM_BASE_URL: str = os.getenv(
+        "FINHUB_EM_BASE_URL", "https://push2.eastmoney.com"
+    ).rstrip("/")
+    EM_HIS_URL: str = os.getenv(
+        "FINHUB_EM_HIS_URL", "https://push2his.eastmoney.com"
+    ).rstrip("/")
+    EM_DATA_URL: str = os.getenv(
+        "FINHUB_EM_DATA_URL", "https://datacenter-web.eastmoney.com"
+    ).rstrip("/")
+    EM_FUND_URL: str = os.getenv(
+        "FINHUB_EM_FUND_URL", "https://api.fund.eastmoney.com"
+    ).rstrip("/")
+    EM_TIMEOUT: float = float(os.getenv("FINHUB_EM_TIMEOUT", "20"))
+
+    # Tushare 授权数据源（可选）。未配置 token 时该数据源自动标记为不可用。
+    TUSHARE_TOKEN: str = os.getenv("TUSHARE_TOKEN", "").strip()
+    TUSHARE_API_URL: str = os.getenv(
+        "TUSHARE_API_URL", "https://api.tushare.pro"
+    ).rstrip("/")
+
+    # 单次分析拉取的报表期数上限
+    DEFAULT_PERIODS: int = int(os.getenv("FINHUB_DEFAULT_PERIODS", "24"))
+    MAX_PERIODS: int = int(os.getenv("FINHUB_MAX_PERIODS", "60"))
+
+    # 数据快照缓存有效期（秒）。默认 30 分钟，避免频繁打上游接口。
+    CACHE_TTL: int = int(os.getenv("FINHUB_CACHE_TTL", "1800"))
+
+    # 分析任务超时（秒）
+    JOB_TIMEOUT: float = float(os.getenv("FINHUB_JOB_TIMEOUT", "60"))
+
+    # HTTP 客户端 UA。公开接口对 UA 敏感，缺失时可能被拒。
+    USER_AGENT: str = os.getenv(
+        "FINHUB_USER_AGENT",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    )
+
+
+settings = Settings()
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)

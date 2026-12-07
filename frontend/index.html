@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>基金与股票研判中心 · FinHub</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- 左侧模块导航 -->
+    <aside class="sidebar">
+      <div class="sidebar__brand">FINHUB · RESEARCH</div>
+
+      <nav class="nav" id="nav">
+        <div class="nav__group">
+          <div class="nav__item" data-view="search">
+            <span class="nav__icon">⌕</span>
+            <span class="nav__text">
+              <strong>标的检索</strong>
+              <small>股票 · 基金 · 代码</small>
+            </span>
+            <span class="badge badge--ghost">HOME</span>
+          </div>
+        </div>
+
+        <div class="nav__group nav__group--open" data-group="stock">
+          <div class="nav__item" data-toggle="stock">
+            <span class="nav__icon">📈</span>
+            <span class="nav__text">
+              <strong>个股研判</strong>
+              <small>年报 · 财报 · 资讯</small>
+            </span>
+            <span class="badge badge--check">✓</span>
+          </div>
+          <div class="nav__sub">
+            <a class="nav__subitem" data-view="stock-overview">概览与行情</a>
+            <a class="nav__subitem" data-view="stock-statements">三大报表</a>
+            <a class="nav__subitem" data-view="stock-analysis">财务分析</a>
+            <a class="nav__subitem" data-view="stock-reports">年报与公告</a>
+            <a class="nav__subitem" data-view="stock-news">财经资讯</a>
+            <a class="nav__subitem" data-view="stock-conclusion">研判结论</a>
+          </div>
+        </div>
+
+        <div class="nav__group nav__group--open" data-group="fund">
+          <div class="nav__item" data-toggle="fund">
+            <span class="nav__icon">🧺</span>
+            <span class="nav__text">
+              <strong>基金分析</strong>
+              <small>净值 · 持仓 · 业绩</small>
+            </span>
+            <span class="badge badge--check">✓</span>
+          </div>
+          <div class="nav__sub">
+            <a class="nav__subitem" data-view="fund-overview">基金概况</a>
+            <a class="nav__subitem" data-view="fund-nav">净值与业绩</a>
+            <a class="nav__subitem" data-view="fund-holdings">持仓明细</a>
+            <a class="nav__subitem" data-view="fund-news">财经资讯</a>
+            <a class="nav__subitem" data-view="fund-conclusion">研判结论</a>
+          </div>
+        </div>
+
+        <div class="nav__group">
+          <div class="nav__item" data-view="watchlist">
+            <span class="nav__icon">★</span>
+            <span class="nav__text">
+              <strong>自选与研判库</strong>
+              <small>备注 · 评级 · 状态</small>
+            </span>
+            <span class="badge badge--minus" id="watchBadge">0</span>
+          </div>
+        </div>
+
+        <div class="nav__group">
+          <div class="nav__item" data-view="sources">
+            <span class="nav__icon">⚙</span>
+            <span class="nav__text">
+              <strong>数据源与任务</strong>
+              <small>适配器 · 缓存 · 历史</small>
+            </span>
+            <span class="badge badge--minus">—</span>
+          </div>
+        </div>
+      </nav>
+
+      <div class="sidebar__footer">数据来自公开接口，分析仅供参考</div>
+    </aside>
+
+    <!-- 主内容区 -->
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar__search">
+          <div class="seg" id="assetTabs">
+            <button class="seg__btn is-active" data-asset="stock">股票</button>
+            <button class="seg__btn" data-asset="fund">基金</button>
+          </div>
+          <div class="searchbox">
+            <input
+              type="text"
+              id="searchInput"
+              class="input"
+              placeholder="输入代码或名称，如 600519 / 茅台 / 000001"
+              autocomplete="off"
+            />
+            <div class="suggest" id="suggest" hidden></div>
+          </div>
+          <button class="btn btn--primary" id="btnAnalyze">开始分析</button>
+        </div>
+        <div class="topbar__right">
+          <button class="pill pill--source" id="btnSource" title="查看数据源状态">
+            <span class="dot"></span>
+            <span id="sourceLabel">数据源加载中…</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- 当前标的抬头 -->
+      <section class="subject" id="subject" hidden>
+        <div class="subject__main">
+          <div class="subject__title">
+            <h1 id="subjectName">—</h1>
+            <span class="subject__code" id="subjectCode"></span>
+            <span class="tag-source" id="subjectSource"></span>
+            <span class="tag-source is-demo" id="subjectCache" hidden>缓存</span>
+            <span class="tag-source is-mixed" id="subjectMixed" hidden></span>
+          </div>
+          <div class="subject__price" id="subjectPrice"></div>
+        </div>
+        <div class="subject__actions">
+          <button class="btn btn--outline btn--sm" id="btnRefresh">强制刷新</button>
+          <button class="btn btn--primary btn--sm" id="btnWatch">加入自选</button>
+        </div>
+      </section>
+
+      <div class="notice" id="demoNotice" hidden>
+        <strong>当前展示的是内置演示数据。</strong>
+        <span id="demoNoticeText"></span>
+      </div>
+      <div class="notice notice--info" id="noteNotice" hidden></div>
+
+      <!-- ============ 视图：检索 ============ -->
+      <section class="view is-active" id="view-search">
+        <div class="eyebrow">SEARCH</div>
+        <h1 class="title">标的检索</h1>
+        <p class="lead">
+          输入股票 / 基金代码或名称开始分析。分析结果按模块拆开呈现：
+          概览与行情、三大报表、财务分析、年报与公告、财经资讯、研判结论。
+        </p>
+
+        <div class="card">
+          <h2 class="card__title">快速示例</h2>
+          <div class="chips" id="quickChips"></div>
+          <p class="hint">点击示例即可直接分析；也可以在上方搜索框输入任意 A 股或基金代码。</p>
+        </div>
+
+        <div class="card">
+          <h2 class="card__title">分析模块说明</h2>
+          <div class="module-grid" id="moduleGuide"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：个股 · 概览与行情 ============ -->
+      <section class="view" id="view-stock-overview">
+        <div class="eyebrow">OVERVIEW</div>
+        <h2 class="title title--sm">概览与行情</h2>
+        <div class="metric-grid" id="quoteMetrics"></div>
+        <div class="card">
+          <div class="card__head">
+            <h2>日线走势（前复权）</h2>
+            <div class="seg seg--sm" id="klineRange">
+              <button class="seg__btn" data-range="60">近3月</button>
+              <button class="seg__btn is-active" data-range="120">近半年</button>
+              <button class="seg__btn" data-range="250">近1年</button>
+            </div>
+          </div>
+          <div class="chart" id="klineChart"></div>
+        </div>
+        <div class="card">
+          <h2 class="card__title">关键财务快照</h2>
+          <div class="metric-grid metric-grid--dense" id="snapshotMetrics"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：个股 · 三大报表 ============ -->
+      <section class="view" id="view-stock-statements">
+        <div class="eyebrow">STATEMENTS</div>
+        <h2 class="title title--sm">三大报表</h2>
+        <div class="card card--tabs">
+          <div class="tabs tabs--sm" id="statementTabs">
+            <button class="tab is-active" data-statement="income">利润表</button>
+            <button class="tab" data-statement="balance">资产负债表</button>
+            <button class="tab" data-statement="cashflow">现金流量表</button>
+          </div>
+          <div class="tabs tabs--sm" id="periodTabs">
+            <button class="tab is-active" data-period="annual">仅年报</button>
+            <button class="tab" data-period="all">全部报告期</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card__head">
+            <h2 id="statementTitle">利润表</h2>
+            <span class="count" id="statementCount">0 期</span>
+          </div>
+          <div class="table-wrap" id="statementTable"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：个股 · 财务分析 ============ -->
+      <section class="view" id="view-stock-analysis">
+        <div class="eyebrow">ANALYSIS</div>
+        <h2 class="title title--sm">财务分析</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h2 class="card__title">五维评分</h2>
+            <div class="score-box">
+              <div class="chart chart--radar" id="radarChart"></div>
+              <div class="score-list" id="scoreList"></div>
+            </div>
+          </div>
+          <div class="card">
+            <h2 class="card__title">杜邦分析</h2>
+            <div id="dupontBox"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card__head">
+            <h2>核心指标趋势</h2>
+            <div class="seg seg--sm" id="trendTabs">
+              <button class="seg__btn is-active" data-trend="revenue">营收 / 净利</button>
+              <button class="seg__btn" data-trend="margin">毛利率 / 净利率</button>
+              <button class="seg__btn" data-trend="roe">ROE / ROA</button>
+              <button class="seg__btn" data-trend="cash">经营现金流 / 自由现金流</button>
+            </div>
+          </div>
+          <div class="chart" id="trendChart"></div>
+        </div>
+        <div class="card">
+          <h2 class="card__title">比率明细</h2>
+          <div class="table-wrap" id="ratioTable"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：个股 · 年报与公告 ============ -->
+      <section class="view" id="view-stock-reports">
+        <div class="eyebrow">REPORTS</div>
+        <h2 class="title title--sm">年报与公告</h2>
+        <div class="card card--tabs">
+          <div class="tabs tabs--sm" id="reportTabs"></div>
+        </div>
+        <div class="card card--results">
+          <div class="results__head">
+            <h2>定期报告与公告</h2>
+            <span class="count" id="reportCount">0 条</span>
+          </div>
+          <div class="results" id="reportList"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：个股 · 财经资讯 ============ -->
+      <section class="view" id="view-stock-news">
+        <div class="eyebrow">NEWS</div>
+        <h2 class="title title--sm">财经资讯</h2>
+        <div class="card card--results">
+          <div class="results__head">
+            <h2>采集到的网页财经内容</h2>
+            <span class="count" id="newsCount">0 条</span>
+          </div>
+          <div class="results" id="newsList"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：个股 · 研判结论 ============ -->
+      <section class="view" id="view-stock-conclusion">
+        <div class="eyebrow">CONCLUSION</div>
+        <h2 class="title title--sm">研判结论</h2>
+        <div class="card" id="conclusionBox"></div>
+        <div class="card">
+          <h2 class="card__title">风险提示</h2>
+          <div id="riskList"></div>
+        </div>
+        <div class="card">
+          <h2 class="card__title">沉淀到自选</h2>
+          <div class="watch-form">
+            <select id="watchStatus" class="select select--sm"></select>
+            <input type="text" id="watchNote" class="input input--sm" placeholder="写一句研判备注…" />
+            <button class="btn btn--primary btn--sm" id="btnSaveWatch">保存</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：基金 · 概况 ============ -->
+      <section class="view" id="view-fund-overview">
+        <div class="eyebrow">FUND PROFILE</div>
+        <h2 class="title title--sm">基金概况</h2>
+        <div class="card"><div class="table-wrap" id="fundProfile"></div></div>
+        <div class="card">
+          <h2 class="card__title">阶段收益</h2>
+          <div class="metric-grid metric-grid--dense" id="fundStage"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：基金 · 净值与业绩 ============ -->
+      <section class="view" id="view-fund-nav">
+        <div class="eyebrow">NAV &amp; PERFORMANCE</div>
+        <h2 class="title title--sm">净值与业绩</h2>
+        <div class="metric-grid" id="fundMetrics"></div>
+        <div class="card">
+          <div class="card__head">
+            <h2>累计净值走势</h2>
+            <div class="seg seg--sm" id="navRange">
+              <button class="seg__btn" data-range="60">近3月</button>
+              <button class="seg__btn is-active" data-range="250">近1年</button>
+              <button class="seg__btn" data-range="500">近2年</button>
+            </div>
+          </div>
+          <div class="chart" id="navChart"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：基金 · 持仓 ============ -->
+      <section class="view" id="view-fund-holdings">
+        <div class="eyebrow">HOLDINGS</div>
+        <h2 class="title title--sm">持仓明细</h2>
+        <div class="card">
+          <div class="card__head">
+            <h2>前十大持仓</h2>
+            <span class="count" id="holdingsReport">—</span>
+          </div>
+          <div class="table-wrap" id="holdingsTable"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：基金 · 资讯 ============ -->
+      <section class="view" id="view-fund-news">
+        <div class="eyebrow">NEWS</div>
+        <h2 class="title title--sm">财经资讯</h2>
+        <div class="card card--results">
+          <div class="results__head">
+            <h2>采集到的网页财经内容</h2>
+            <span class="count" id="fundNewsCount">0 条</span>
+          </div>
+          <div class="results" id="fundNewsList"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：基金 · 结论 ============ -->
+      <section class="view" id="view-fund-conclusion">
+        <div class="eyebrow">CONCLUSION</div>
+        <h2 class="title title--sm">研判结论</h2>
+        <div class="card" id="fundConclusionBox"></div>
+        <div class="card">
+          <h2 class="card__title">风险提示</h2>
+          <div id="fundRiskList"></div>
+        </div>
+        <div class="card">
+          <h2 class="card__title">沉淀到自选</h2>
+          <div class="watch-form">
+            <select id="fundWatchStatus" class="select select--sm"></select>
+            <input type="text" id="fundWatchNote" class="input input--sm" placeholder="写一句研判备注…" />
+            <button class="btn btn--primary btn--sm" id="btnSaveFundWatch">保存</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：自选库 ============ -->
+      <section class="view" id="view-watchlist">
+        <div class="eyebrow">WATCHLIST</div>
+        <h1 class="title">自选与研判库</h1>
+        <p class="lead">分析过的标的可一键沉淀到这里，支持备注、评级与状态流转。</p>
+        <div class="card card--results">
+          <div class="results__head">
+            <h2>已沉淀标的</h2>
+            <div class="results__meta">
+              <span class="count" id="watchCount">0 条</span>
+              <select id="watchFilter" class="select select--sm"></select>
+            </div>
+          </div>
+          <div class="results" id="watchList"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：数据源与任务 ============ -->
+      <section class="view" id="view-sources">
+        <div class="eyebrow">SOURCES</div>
+        <h1 class="title">数据源与任务</h1>
+        <p class="lead">
+          所有数据源以可插拔适配器接入，统一归一化为同一套模型。
+          真实数据源不可用时自动降级到内置演示数据，并在界面上明确标注。
+        </p>
+        <div class="card">
+          <h2 class="card__title">适配器状态</h2>
+          <div id="sourceList"></div>
+        </div>
+        <div class="card">
+          <div class="card__head">
+            <h2>分析任务历史</h2>
+            <span class="count" id="jobCount">0 条</span>
+          </div>
+          <div class="table-wrap" id="jobTable"></div>
+        </div>
+      </section>
+
+      <!-- ============ 视图：占位 ============ -->
+      <section class="view" id="view-placeholder">
+        <div class="eyebrow">MODULE</div>
+        <h1 class="title" id="phTitle">模块</h1>
+        <p class="lead" id="phDesc"></p>
+        <div class="card">
+          <p class="placeholder">请先在上方搜索框输入标的并点击「开始分析」。</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/static/js/charts.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

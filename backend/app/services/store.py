@@ -1,0 +1,191 @@
+"""存储服务：数据快照缓存、资讯落库。
+
+上游接口普遍有频率限制，因此每次分析的结果按「标的 + 模块」缓存到本地
+SQLite。默认缓存 30 分钟（``FINHUB_CACHE_TTL``），前端点「强制刷新」
+可绕过缓存。
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+from typing import Any
+
+from ..core.config import settings
+from ..core.database import db_session, row_to_dict
+from ..models.schemas import DatasetBundle, NewsItem
+
+# 模块名 → DatasetBundle 字段名
+MODULE_FIELDS: dict[str, str] = {
+    "quote": "quote",
+    "kline": "kline",
+    "indicators": "indicators",
+    "balance": "balance",
+    "income": "income",
+    "cashflow": "cashflow",
+    "reports": "reports",
+    "news": "news",
+    "fund_profile": "fund_profile",
+    "fund_nav": "fund_nav",
+    "fund_holdings": "fund_holdings",
+}
+
+# 标量字段（其余为列表字段）
+SCALAR_MODULES = {"quote", "fund_profile"}
+
+
+def save_bundle(bundle: DatasetBundle) -> None:
+    """把一个数据包按模块写入快照表。"""
+    rows: list[tuple[str, Any]] = []
+    for module, field in MODULE_FIELDS.items():
+        value = getattr(bundle, field, None)
+        if value is None:
+            continue
+        if isinstance(value, list) and not value:
+            continue
+        payload = (
+            [item.model_dump() for item in value] if isinstance(value, list) else value.model_dump()
+        )
+        rows.append((module, payload))
+
+    if not rows:
+        return
+
+    sql = """
+        INSERT INTO snapshots (asset_type, code, dataset, source_name, payload, fetched_at)
+        VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))
+        ON CONFLICT(asset_type, code, dataset) DO UPDATE SET
+            source_name = excluded.source_name,
+            payload     = excluded.payload,
+            fetched_at  = excluded.fetched_at
+    """
+    with db_session() as conn:
+        for module, payload in rows:
+            conn.execute(
+                sql,
+                (
+                    bundle.asset_type,
+                    bundle.code,
+                    module,
+                    bundle.source_name,
+                    json.dumps(payload, ensure_ascii=False, default=str),
+                ),
+            )
+
+
+def load_bundle(
+    asset_type: str, code: str, ttl: int | None = None
+) -> tuple[DatasetBundle | None, str]:
+    """读取缓存的数据包。返回 ``(数据包, 缓存时间)``。"""
+    ttl = settings.CACHE_TTL if ttl is None else ttl
+    cutoff = (datetime.now() - timedelta(seconds=ttl)).strftime("%Y-%m-%d %H:%M:%S")
+
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT dataset, source_name, payload, fetched_at
+              FROM snapshots
+             WHERE asset_type = ? AND code = ? AND fetched_at >= ?
+            """,
+            (asset_type, code, cutoff),
+        ).fetchall()
+
+    if not rows:
+        return None, ""
+
+    fields: dict[str, Any] = {}
+    source_name = ""
+    fetched_at = ""
+    for row in rows:
+        dataset = row["dataset"]
+        field = MODULE_FIELDS.get(dataset)
+        if not field:
+            continue
+        try:
+            payload = json.loads(row["payload"])
+        except (TypeError, ValueError):
+            continue
+        fields[field] = payload
+        source_name = source_name or row["source_name"]
+        fetched_at = max(fetched_at, row["fetched_at"] or "")
+
+    if not fields:
+        return None, ""
+
+    bundle = DatasetBundle(
+        asset_type=asset_type,  # type: ignore[arg-type]
+        code=code,
+        source_name=source_name,
+        **fields,
+    )
+    return bundle, fetched_at
+
+
+def clear_bundle(asset_type: str, code: str) -> None:
+    """清除某个标的的缓存。"""
+    with db_session() as conn:
+        conn.execute(
+            "DELETE FROM snapshots WHERE asset_type = ? AND code = ?", (asset_type, code)
+        )
+
+
+def upsert_news(items: list[NewsItem], asset_type: str, code: str) -> int:
+    """资讯去重落库，返回写入条数。"""
+    if not items:
+        return 0
+    sql = """
+        INSERT INTO news (
+            asset_type, code, external_id, title, summary, media_name, url,
+            published_at, source_name
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(asset_type, code, external_id) DO UPDATE SET
+            title        = excluded.title,
+            summary      = excluded.summary,
+            media_name   = excluded.media_name,
+            url          = excluded.url,
+            published_at = excluded.published_at,
+            source_name  = excluded.source_name
+    """
+    with db_session() as conn:
+        for item in items:
+            conn.execute(
+                sql,
+                (
+                    asset_type,
+                    code,
+                    item.external_id,
+                    item.title,
+                    item.summary,
+                    item.media_name,
+                    item.url,
+                    item.published_at,
+                    item.source_name,
+                ),
+            )
+    return len(items)
+
+
+def list_news(asset_type: str, code: str, limit: int = 50) -> list[dict[str, Any]]:
+    """查询某个标的已采集的资讯。"""
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM news
+             WHERE asset_type = ? AND code = ?
+             ORDER BY published_at DESC, id DESC
+             LIMIT ?
+            """,
+            (asset_type, code, limit),
+        ).fetchall()
+    return [row_to_dict(row) or {} for row in rows]
+
+
+def count_snapshots() -> dict[str, Any]:
+    """缓存概览，用于「数据源」面板。"""
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS total, MAX(fetched_at) AS latest FROM snapshots"
+        ).fetchone()
+    return {
+        "total": int(row["total"]) if row else 0,
+        "latest": row["latest"] if row else "",
+    }

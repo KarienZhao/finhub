@@ -1,0 +1,804 @@
+"""东方财富公开数据适配器。
+
+覆盖模块：实时行情、日线、业绩指标、三大报表、定期报告与公告、财经资讯、
+基金概况 / 净值 / 持仓。全部使用东方财富网对外公开的网页数据接口，
+无需任何凭据，不涉及逆向签名或绕过风控。
+
+上游字段命名晦涩（如 ``f43`` 是最新价、``XSMLL`` 是销售毛利率），
+本模块负责把它们归一化成 ``models.schemas`` 里的模型。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from typing import Any
+
+import httpx
+
+from ..core.config import settings
+from ..models.schemas import (
+    FUND_DATASETS,
+    STOCK_DATASETS,
+    DatasetBundle,
+    FundHolding,
+    FundNavPoint,
+    FundProfile,
+    IndicatorRow,
+    KlinePoint,
+    NewsItem,
+    Quote,
+    ReportItem,
+    SecurityRef,
+    StatementRow,
+    is_annual,
+    period_label,
+    to_float,
+)
+from .base import Capability, FetchContext, SourceAdapter
+
+logger = logging.getLogger(__name__)
+
+SUGGEST_TOKEN = "D43BF722C8E33BDC906FB84D85E326E8"
+
+# 行情字段：值都按 10**f59 缩放
+QUOTE_FIELDS = (
+    "f43,f44,f45,f46,f47,f48,f57,f58,f59,f60,f168,f169,f170,f171,f116,f117,f162,f167"
+)
+
+# 业绩指标（RPT_LICO_FN_CPD）
+INDICATOR_COLUMNS = (
+    "SECURITY_CODE,SECURITY_NAME_ABBR,REPORTDATE,BASIC_EPS,DEDUCT_BASIC_EPS,"
+    "TOTAL_OPERATE_INCOME,PARENT_NETPROFIT,WEIGHTAVG_ROE,YSTZ,SJLTZ,BPS,MGJYXJJE,"
+    "XSMLL,YSHZ,SJLHZ,ASSIGNDSCRPT,PUBLISHNAME,NOTICE_DATE"
+)
+
+# 资产负债表
+BALANCE_COLUMNS = (
+    "SECUCODE,REPORT_DATE,NOTICE_DATE,TOTAL_ASSETS,TOTAL_LIABILITIES,TOTAL_EQUITY,"
+    "MONETARYFUNDS,ACCOUNTS_RECE,INVENTORY,ACCOUNTS_PAYABLE,FIXED_ASSET,SHORT_LOAN,"
+    "DEBT_ASSET_RATIO,CURRENT_RATIO"
+)
+
+# 利润表
+INCOME_COLUMNS = (
+    "SECUCODE,REPORT_DATE,NOTICE_DATE,TOTAL_OPERATE_INCOME,OPERATE_COST,"
+    "TOTAL_OPERATE_COST,SALE_EXPENSE,MANAGE_EXPENSE,FINANCE_EXPENSE,OPERATE_TAX_ADD,"
+    "INVEST_INCOME,OPERATE_PROFIT,TOTAL_PROFIT,INCOME_TAX,PARENT_NETPROFIT,"
+    "DEDUCT_PARENT_NETPROFIT"
+)
+
+# 现金流量表
+CASHFLOW_COLUMNS = (
+    "SECUCODE,REPORT_DATE,NOTICE_DATE,NETCASH_OPERATE,NETCASH_INVEST,NETCASH_FINANCE,"
+    "CONSTRUCT_LONG_ASSET,SALES_SERVICES,PAY_STAFF_CASH,END_CCE"
+)
+
+# 三大报表的中文科目名（前端直接展示）
+STATEMENT_LABELS: dict[str, str] = {
+    # 资产负债表
+    "TOTAL_ASSETS": "资产总计",
+    "TOTAL_LIABILITIES": "负债合计",
+    "TOTAL_EQUITY": "股东权益合计",
+    "MONETARYFUNDS": "货币资金",
+    "ACCOUNTS_RECE": "应收账款",
+    "INVENTORY": "存货",
+    "ACCOUNTS_PAYABLE": "应付账款",
+    "FIXED_ASSET": "固定资产",
+    "SHORT_LOAN": "短期借款",
+    "DEBT_ASSET_RATIO": "资产负债率(%)",
+    "CURRENT_RATIO": "流动比率",
+    # 利润表
+    "TOTAL_OPERATE_INCOME": "营业总收入",
+    "OPERATE_COST": "营业成本",
+    "TOTAL_OPERATE_COST": "营业总成本",
+    "SALE_EXPENSE": "销售费用",
+    "MANAGE_EXPENSE": "管理费用",
+    "FINANCE_EXPENSE": "财务费用",
+    "OPERATE_TAX_ADD": "税金及附加",
+    "INVEST_INCOME": "投资收益",
+    "OPERATE_PROFIT": "营业利润",
+    "TOTAL_PROFIT": "利润总额",
+    "INCOME_TAX": "所得税费用",
+    "PARENT_NETPROFIT": "归母净利润",
+    "DEDUCT_PARENT_NETPROFIT": "扣非归母净利润",
+    # 现金流量表
+    "NETCASH_OPERATE": "经营活动现金流净额",
+    "NETCASH_INVEST": "投资活动现金流净额",
+    "NETCASH_FINANCE": "筹资活动现金流净额",
+    "CONSTRUCT_LONG_ASSET": "购建固定资产等支出",
+    "SALES_SERVICES": "销售商品收到的现金",
+    "PAY_STAFF_CASH": "支付给职工的现金",
+    "END_CCE": "期末现金及等价物",
+}
+
+
+def market_of(code: str) -> str:
+    """按代码前缀推断市场。"""
+    if code.startswith(("60", "68", "90", "51", "58", "56")):
+        return "sh"
+    if code.startswith(("00", "30", "20", "15", "16", "18")):
+        return "sz"
+    if code.startswith(("43", "83", "87", "88", "92")):
+        return "bj"
+    return "sh"
+
+
+def secid_of(code: str) -> str:
+    """东方财富行情 ID：沪市 1.，深市 / 北交所 0.。"""
+    return f"{'1' if market_of(code) == 'sh' else '0'}.{code}"
+
+
+def secucode_of(code: str) -> str:
+    """财报接口使用的 SECUCODE，如 600519.SH。"""
+    return f"{code}.{market_of(code).upper()}"
+
+
+class EastmoneyAdapter(SourceAdapter):
+    """东方财富公开数据源。"""
+
+    capability = Capability(
+        name="eastmoney",
+        label="东方财富公开数据",
+        asset_types=("stock", "fund"),
+        datasets=tuple(dict.fromkeys(STOCK_DATASETS + FUND_DATASETS)),
+        supports_search=True,
+        requires_credential=False,
+        description=(
+            "东方财富网公开数据接口：实时行情、日线、业绩指标、三大报表、"
+            "定期报告与公告、财经资讯、基金概况 / 净值 / 持仓。无需凭据。"
+        ),
+        priority=100,
+    )
+
+    def __init__(self) -> None:
+        self._client: httpx.AsyncClient | None = None
+        # 行情接口（push2*）对连接复用非常敏感，单独用一个禁用 keepalive 的客户端
+        self._quote_client: httpx.AsyncClient | None = None
+        # 上游对并发连接比较敏感，并发过高会直接断开连接或返回 502
+        self._semaphore = asyncio.Semaphore(2)
+        # push2* 行情主机在并发请求下必定断开连接，必须串行访问
+        self._quote_lock = asyncio.Lock()
+
+    # ------------------------------------------------------------------ 基础设施
+
+    def _new_client(self, keepalive: bool) -> httpx.AsyncClient:
+        limits = httpx.Limits(
+            max_keepalive_connections=4 if keepalive else 0,
+            max_connections=10,
+            keepalive_expiry=15.0 if keepalive else 0.0,
+        )
+        return httpx.AsyncClient(
+            timeout=settings.EM_TIMEOUT,
+            headers={"User-Agent": settings.USER_AGENT},
+            follow_redirects=True,
+            limits=limits,
+        )
+
+    async def _get_client(self, url: str = "") -> httpx.AsyncClient:
+        if url.startswith((settings.EM_BASE_URL, settings.EM_HIS_URL)):
+            if self._quote_client is None:
+                self._quote_client = self._new_client(keepalive=False)
+            return self._quote_client
+        if self._client is None:
+            self._client = self._new_client(keepalive=True)
+        return self._client
+
+    async def close(self) -> None:
+        for name in ("_client", "_quote_client"):
+            client = getattr(self, name)
+            if client is not None:
+                await client.aclose()
+                setattr(self, name, None)
+
+    async def _request(
+        self, url: str, params: dict[str, Any], referer: str = ""
+    ) -> httpx.Response:
+        """带限流与重试的 GET。
+
+        上游在并发较高或复用连接时会直接断开连接（``Server disconnected``），
+        这里做最多 5 次退避重试，单次失败不影响其它模块。
+        """
+        client = await self._get_client(url)
+        headers = {"Referer": referer} if referer else None
+        is_quote = url.startswith((settings.EM_BASE_URL, settings.EM_HIS_URL))
+        last_error: Exception | None = None
+        for attempt in range(5):
+            try:
+                if is_quote:
+                    # 行情主机串行，避免被上游判定为异常并发而断开
+                    async with self._quote_lock:
+                        await asyncio.sleep(0.15 * attempt)
+                        resp = await client.get(url, params=params, headers=headers)
+                else:
+                    async with self._semaphore:
+                        resp = await client.get(url, params=params, headers=headers)
+                resp.raise_for_status()
+                return resp
+            except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                last_error = exc
+                if attempt < 4:
+                    await asyncio.sleep(0.5 * (attempt + 1))
+        raise last_error if last_error else RuntimeError("请求失败")
+
+    async def _get_json(
+        self, url: str, params: dict[str, Any], referer: str = ""
+    ) -> dict[str, Any]:
+        resp = await self._request(url, params, referer)
+        text = resp.text.strip()
+        # 部分接口返回 jsonp 包裹
+        if text.startswith("(") or "callback" in text[:30]:
+            match = re.search(r"\{.*\}", text, re.S)
+            text = match.group(0) if match else text
+        return json.loads(text)
+
+    async def _get_text(
+        self, url: str, params: dict[str, Any] | None = None, referer: str = ""
+    ) -> str:
+        resp = await self._request(url, params or {}, referer)
+        return resp.text
+
+    async def _report_data(
+        self, report_name: str, columns: str, filter_expr: str, page_size: int
+    ) -> list[dict[str, Any]]:
+        """调用 datacenter-web 的通用报表接口。"""
+        params = {
+            "reportName": report_name,
+            "columns": columns,
+            "filter": filter_expr,
+            "pageNumber": 1,
+            "pageSize": page_size,
+            "sortColumns": "REPORTDATE" if "CPD" in report_name else "REPORT_DATE",
+            "sortTypes": -1,
+            "source": "WEB",
+            "client": "WEB",
+        }
+        data = await self._get_json(
+            f"{settings.EM_DATA_URL}/api/data/v1/get",
+            params,
+            referer="https://data.eastmoney.com/",
+        )
+        result = data.get("result") or {}
+        return result.get("data") or []
+
+    # ------------------------------------------------------------------ 检索
+
+    async def search(self, keyword: str, asset_type: str) -> list[SecurityRef]:
+        keyword = keyword.strip()
+        if not keyword:
+            return []
+        if asset_type == "fund":
+            return await self._search_fund(keyword)
+        return await self._search_stock(keyword)
+
+    async def _search_stock(self, keyword: str) -> list[SecurityRef]:
+        data = await self._get_json(
+            "https://searchadapter.eastmoney.com/api/suggest/get",
+            {"input": keyword, "type": 14, "token": SUGGEST_TOKEN, "count": 10},
+            referer="https://www.eastmoney.com/",
+        )
+        rows = (data.get("QuotationCodeTable") or {}).get("Data") or []
+        refs: list[SecurityRef] = []
+        for row in rows:
+            classify = str(row.get("Classify") or "")
+            if classify not in ("AStock", "Index", "Fund"):
+                continue
+            code = str(row.get("Code") or "")
+            if not code:
+                continue
+            refs.append(
+                SecurityRef(
+                    asset_type="fund" if classify == "Fund" else "stock",
+                    code=code,
+                    name=str(row.get("Name") or ""),
+                    market=market_of(code),
+                    secid=str(row.get("QuoteID") or secid_of(code)),
+                )
+            )
+        return refs
+
+    async def _search_fund(self, keyword: str) -> list[SecurityRef]:
+        data = await self._get_json(
+            "https://fundsuggest.eastmoney.com/FundSearch/api/FundSearchAPI.ashx",
+            {"m": 1, "key": keyword},
+            referer="https://fund.eastmoney.com/",
+        )
+        rows = data.get("Datas") or []
+        refs: list[SecurityRef] = []
+        for row in rows:
+            if str(row.get("CATEGORY")) != "700":  # 700 = 基金
+                continue
+            code = str(row.get("CODE") or "")
+            if not code:
+                continue
+            refs.append(
+                SecurityRef(
+                    asset_type="fund",
+                    code=code,
+                    name=str(row.get("NAME") or ""),
+                    market="fund",
+                )
+            )
+        return refs
+
+    # ------------------------------------------------------------------ 主流程
+
+    async def fetch(self, ctx: FetchContext) -> DatasetBundle:
+        bundle = DatasetBundle(
+            asset_type=ctx.asset_type,
+            code=ctx.code,
+            source_name=self.capability.label,
+        )
+        if ctx.asset_type == "fund":
+            await self._fetch_fund(ctx, bundle)
+        else:
+            await self._fetch_stock(ctx, bundle)
+        return bundle
+
+    async def _fetch_stock(self, ctx: FetchContext, bundle: DatasetBundle) -> None:
+        code = ctx.code
+        tasks = {
+            "quote": self._fetch_quote(code),
+            "kline": self._fetch_kline(code),
+            "indicators": self._fetch_indicators(code, ctx.periods),
+            "balance": self._fetch_statement(
+                "RPT_DMSK_FN_BALANCE", BALANCE_COLUMNS, code, ctx.periods
+            ),
+            "income": self._fetch_statement(
+                "RPT_DMSK_FN_INCOME", INCOME_COLUMNS, code, ctx.periods
+            ),
+            "cashflow": self._fetch_statement(
+                "RPT_DMSK_FN_CASHFLOW", CASHFLOW_COLUMNS, code, ctx.periods
+            ),
+            "reports": self._fetch_reports(code),
+            "news": self._fetch_news(code, bundle.name),
+        }
+        wanted = set(ctx.datasets) or set(tasks)
+        results = await asyncio.gather(
+            *[tasks[k] for k in tasks if k in wanted], return_exceptions=True
+        )
+        keys = [k for k in tasks if k in wanted]
+        for key, result in zip(keys, results):
+            if isinstance(result, Exception):
+                logger.warning("模块 %s 拉取失败：%s", key, result)
+                bundle.notes.append(f"{key} 模块拉取失败：{result}")
+                continue
+            setattr(bundle, key, result)
+
+        if bundle.quote and bundle.quote.name:
+            bundle.name = bundle.quote.name
+        elif not bundle.name:
+            # 行情缺失时用检索接口补一次名称，避免前端只显示代码
+            try:
+                refs = await self._search_stock(code)
+                for ref in refs:
+                    if ref.code == code:
+                        bundle.name = ref.name
+                        break
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("名称解析失败：%s", exc)
+
+    async def _fetch_fund(self, ctx: FetchContext, bundle: DatasetBundle) -> None:
+        code = ctx.code
+        tasks = {
+            "fund_profile": self._fetch_fund_profile(code),
+            "fund_nav": self._fetch_fund_nav(code),
+            "fund_holdings": self._fetch_fund_holdings(code),
+            "news": self._fetch_news(code, ""),
+        }
+        wanted = set(ctx.datasets) or set(tasks)
+        keys = [k for k in tasks if k in wanted]
+        results = await asyncio.gather(*[tasks[k] for k in keys], return_exceptions=True)
+        for key, result in zip(keys, results):
+            if isinstance(result, Exception):
+                logger.warning("模块 %s 拉取失败：%s", key, result)
+                bundle.notes.append(f"{key} 模块拉取失败：{result}")
+                continue
+            if key == "fund_holdings":
+                holdings, report = result
+                bundle.fund_holdings = holdings
+                bundle.holdings_report = report
+            elif key == "news":
+                bundle.news = result
+            else:
+                setattr(bundle, key, result)
+
+        if bundle.fund_profile and bundle.fund_profile.name:
+            bundle.name = bundle.fund_profile.name
+            # 拿到基金名后再补一次资讯检索
+            if "news" in wanted and not bundle.news:
+                try:
+                    bundle.news = await self._fetch_news(code, bundle.name)
+                except Exception as exc:  # noqa: BLE001
+                    bundle.notes.append(f"news 模块拉取失败：{exc}")
+
+    # ------------------------------------------------------------------ 行情
+
+    async def _fetch_quote(self, code: str) -> Quote | None:
+        data = await self._get_json(
+            f"{settings.EM_BASE_URL}/api/qt/stock/get",
+            {"secid": secid_of(code), "fields": QUOTE_FIELDS},
+            referer="https://quote.eastmoney.com/",
+        )
+        raw = data.get("data")
+        if not raw:
+            return None
+        decimal = int(raw.get("f59") or 2)
+        scale = 10**decimal
+
+        def num(field: str) -> float:
+            value = to_float(raw.get(field))
+            return round(value / scale, 4) if value is not None else 0.0
+
+        return Quote(
+            code=code,
+            name=str(raw.get("f58") or ""),
+            price=num("f43"),
+            high=num("f44"),
+            low=num("f45"),
+            open=num("f46"),
+            prev_close=num("f60"),
+            volume=to_float(raw.get("f47")) or 0.0,
+            amount=to_float(raw.get("f48")) or 0.0,
+            turnover_pct=num("f168"),
+            change=num("f169"),
+            change_pct=num("f170"),
+            amplitude_pct=num("f171"),
+            total_mv=to_float(raw.get("f116")) or 0.0,
+            circ_mv=to_float(raw.get("f117")) or 0.0,
+            pe_ttm=num("f162"),
+            pb=num("f167"),
+            source_name=self.capability.label,
+        )
+
+    async def _fetch_kline(self, code: str, limit: int = 250) -> list[KlinePoint]:
+        data = await self._get_json(
+            f"{settings.EM_HIS_URL}/api/qt/stock/kline/get",
+            {
+                "secid": secid_of(code),
+                "fields1": "f1,f2,f3,f4,f5,f6",
+                "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+                "klt": 101,
+                "fqt": 1,
+                "end": "20500101",
+                "lmt": limit,
+            },
+            referer="https://quote.eastmoney.com/",
+        )
+        payload = data.get("data") or {}
+        points: list[KlinePoint] = []
+        for line in payload.get("klines") or []:
+            parts = line.split(",")
+            if len(parts) < 8:
+                continue
+            points.append(
+                KlinePoint(
+                    date=parts[0],
+                    open=to_float(parts[1]) or 0.0,
+                    close=to_float(parts[2]) or 0.0,
+                    high=to_float(parts[3]) or 0.0,
+                    low=to_float(parts[4]) or 0.0,
+                    volume=to_float(parts[5]) or 0.0,
+                    amount=to_float(parts[6]) or 0.0,
+                    change_pct=to_float(parts[7]) or 0.0,
+                )
+            )
+        return points
+
+    # ------------------------------------------------------------------ 财报
+
+    async def _fetch_indicators(self, code: str, periods: int) -> list[IndicatorRow]:
+        rows = await self._report_data(
+            "RPT_LICO_FN_CPD",
+            INDICATOR_COLUMNS,
+            f'(SECURITY_CODE="{code}")',
+            periods,
+        )
+        result: list[IndicatorRow] = []
+        for row in rows:
+            report_date = str(row.get("REPORTDATE") or "")[:10]
+            result.append(
+                IndicatorRow(
+                    report_date=report_date,
+                    period_label=period_label(report_date),
+                    is_annual=is_annual(report_date),
+                    eps=to_float(row.get("BASIC_EPS")),
+                    revenue=to_float(row.get("TOTAL_OPERATE_INCOME")),
+                    net_profit=to_float(row.get("PARENT_NETPROFIT")),
+                    roe=to_float(row.get("WEIGHTAVG_ROE")),
+                    gross_margin=to_float(row.get("XSMLL")),
+                    net_margin=to_float(row.get("SJLHZ")),
+                    debt_ratio=to_float(row.get("YSHZ")),
+                    ocfps=to_float(row.get("MGJYXJJE")),
+                    revenue_yoy=to_float(row.get("YSTZ")),
+                    profit_yoy=to_float(row.get("SJLTZ")),
+                    bps=to_float(row.get("BPS")),
+                    industry=str(row.get("PUBLISHNAME") or ""),
+                    dividend=str(row.get("ASSIGNDSCRPT") or ""),
+                    notice_date=str(row.get("NOTICE_DATE") or "")[:10],
+                )
+            )
+        return result
+
+    async def _fetch_statement(
+        self, report_name: str, columns: str, code: str, periods: int
+    ) -> list[StatementRow]:
+        rows = await self._report_data(
+            report_name, columns, f'(SECUCODE="{secucode_of(code)}")', periods
+        )
+        result: list[StatementRow] = []
+        for row in rows:
+            report_date = str(row.get("REPORT_DATE") or "")[:10]
+            items: dict[str, float | None] = {}
+            for key in columns.split(","):
+                if key in ("SECUCODE", "REPORT_DATE", "NOTICE_DATE"):
+                    continue
+                items[key] = to_float(row.get(key))
+            result.append(
+                StatementRow(
+                    report_date=report_date,
+                    period_label=period_label(report_date),
+                    is_annual=is_annual(report_date),
+                    notice_date=str(row.get("NOTICE_DATE") or "")[:10],
+                    items=items,
+                )
+            )
+        return result
+
+    # ------------------------------------------------------------------ 公告与资讯
+
+    async def _fetch_reports(self, code: str, limit: int = 60) -> list[ReportItem]:
+        data = await self._get_json(
+            "https://np-anotice-stock.eastmoney.com/api/security/ann",
+            {
+                "page_size": limit,
+                "page_index": 1,
+                "ann_type": "A",
+                "client_source": "web",
+                "stock_list": code,
+            },
+            referer="https://data.eastmoney.com/",
+        )
+        items: list[ReportItem] = []
+        for row in (data.get("data") or {}).get("list") or []:
+            title = str(row.get("title") or "")
+            art_code = str(row.get("art_code") or "")
+            category = _classify_report(title)
+            items.append(
+                ReportItem(
+                    title=title,
+                    date=str(row.get("notice_date") or "")[:10],
+                    art_code=art_code,
+                    category=category,
+                    is_annual=category == "年报",
+                    pdf_url=(
+                        f"https://pdf.dfcfw.com/pdf/H2_{art_code}_1.pdf"
+                        if art_code
+                        else ""
+                    ),
+                    url=(
+                        f"https://data.eastmoney.com/notices/detail/{code}/{art_code}.html"
+                        if art_code
+                        else ""
+                    ),
+                )
+            )
+        return items
+
+    async def _fetch_news(self, code: str, name: str, limit: int = 20) -> list[NewsItem]:
+        keyword = f"{name} {code}".strip() if name else code
+        param = {
+            "uid": "",
+            "keyword": keyword,
+            "type": ["cmsArticleWebOld"],
+            "client": "web",
+            "clientType": "web",
+            "clientVersion": "curr",
+            "param": {
+                "cmsArticleWebOld": {
+                    "searchScope": "default",
+                    "sort": "default",
+                    "pageIndex": 1,
+                    "pageSize": limit,
+                    "preTag": "",
+                    "postTag": "",
+                }
+            },
+        }
+        data = await self._get_json(
+            "https://search-api-web.eastmoney.com/search/jsonp",
+            {"cb": "", "param": json.dumps(param, ensure_ascii=False)},
+            referer="https://so.eastmoney.com/",
+        )
+        rows = (data.get("result") or {}).get("cmsArticleWebOld") or []
+        items: list[NewsItem] = []
+        for row in rows:
+            items.append(
+                NewsItem(
+                    external_id=str(row.get("code") or row.get("url") or ""),
+                    title=_strip_tags(str(row.get("title") or "")),
+                    summary=_strip_tags(str(row.get("content") or "")),
+                    media_name=str(row.get("mediaName") or ""),
+                    url=str(row.get("url") or ""),
+                    published_at=str(row.get("date") or ""),
+                    source_name=self.capability.label,
+                )
+            )
+        return items
+
+    # ------------------------------------------------------------------ 基金
+
+    async def _fetch_fund_profile(self, code: str) -> FundProfile | None:
+        html = await self._get_text(
+            f"https://fundf10.eastmoney.com/jbgk_{code}.html",
+            referer="https://fundf10.eastmoney.com/",
+        )
+        pairs = _parse_table_pairs(html)
+        if not pairs:
+            return None
+
+        def pick(*keys: str) -> str:
+            for key in keys:
+                if key in pairs:
+                    return pairs[key]
+            return ""
+
+        return FundProfile(
+            code=code,
+            name=pick("基金简称"),
+            full_name=pick("基金全称"),
+            fund_type=pick("基金类型"),
+            establish_date=pick("发行日期", "成立日期/规模").split(" / ")[0],
+            establish_scale=(
+                pick("成立日期/规模").split(" / ")[-1]
+                if " / " in pick("成立日期/规模")
+                else ""
+            ),
+            net_asset=pick("净资产规模"),
+            share_scale=pick("份额规模"),
+            manager=pick("基金管理人"),
+            custodian=pick("基金托管人"),
+            fund_manager=pick("基金经理人"),
+            dividend=pick("成立来分红"),
+            manage_fee=pick("管理费率"),
+            custody_fee=pick("托管费率"),
+            benchmark=pick("业绩比较基准"),
+            tracking=pick("跟踪标的"),
+            source_name=self.capability.label,
+        )
+
+    async def _fetch_fund_nav(self, code: str, pages: int = 25) -> list[FundNavPoint]:
+        """拉取基金净值。
+
+        上游每页固定只返回 20 条，因此并发翻页取最近约 500 个交易日。
+        """
+        url = f"{settings.EM_FUND_URL}/f10/lsjz"
+        semaphore = asyncio.Semaphore(5)
+
+        async def fetch_page(page_index: int) -> list[dict[str, Any]]:
+            async with semaphore:
+                data = await self._get_json(
+                    url,
+                    {"fundCode": code, "pageIndex": page_index, "pageSize": 20},
+                    referer="https://fundf10.eastmoney.com/",
+                )
+                return (data.get("Data") or {}).get("LSJZList") or []
+
+        pages_result = await asyncio.gather(
+            *[fetch_page(index) for index in range(1, pages + 1)],
+            return_exceptions=True,
+        )
+
+        points: list[FundNavPoint] = []
+        seen: set[str] = set()
+        for rows in pages_result:
+            if isinstance(rows, Exception):
+                logger.debug("净值分页拉取失败：%s", rows)
+                continue
+            for row in rows:
+                day = str(row.get("FSRQ") or "")
+                if not day or day in seen:
+                    continue
+                seen.add(day)
+                points.append(
+                    FundNavPoint(
+                        date=day,
+                        nav=to_float(row.get("DWJZ")) or 0.0,
+                        acc_nav=to_float(row.get("LJJZ")) or 0.0,
+                        daily_return=to_float(row.get("JZZZL")) or 0.0,
+                        purchase_status=str(row.get("SGZT") or ""),
+                        redeem_status=str(row.get("SHZT") or ""),
+                    )
+                )
+        points.sort(key=lambda p: p.date)
+        return points
+
+    async def _fetch_fund_holdings(
+        self, code: str, top: int = 10
+    ) -> tuple[list[FundHolding], str]:
+        text = await self._get_text(
+            "https://fundf10.eastmoney.com/FundArchivesDatas.aspx",
+            {"type": "jjcc", "code": code, "topline": top, "year": "", "month": ""},
+            referer="https://fundf10.eastmoney.com/",
+        )
+        report_match = re.search(r"截止至：<font[^>]*>([\d-]+)</font>", text)
+        report = report_match.group(1) if report_match else ""
+
+        holdings: list[FundHolding] = []
+        for row_html in re.findall(r"<tr[^>]*>(.*?)</tr>", text, re.S):
+            cells = [cell.replace("\xa0", " ").strip() for cell in _row_cells(row_html)]
+            if len(cells) < 8 or not cells[0].isdigit():
+                continue
+            holdings.append(
+                FundHolding(
+                    rank=int(cells[0]),
+                    code=cells[1],
+                    name=cells[2],
+                    ratio=to_float(cells[6].rstrip("%")) or 0.0,
+                    shares=to_float(cells[7].replace(",", "")) or 0.0,
+                    market_value=to_float(cells[8].replace(",", "")) or 0.0
+                    if len(cells) > 8
+                    else 0.0,
+                )
+            )
+        return holdings[:top], report
+
+
+# ---------------------------------------------------------------------- 工具函数
+
+
+def _strip_tags(text: str) -> str:
+    """去掉 HTML 标签与多余空白。"""
+    cleaned = re.sub(r"<[^>]+>", "", text)
+    cleaned = cleaned.replace("&nbsp;", " ").replace("&amp;", "&")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _row_cells(row_html: str) -> list[str]:
+    """把一行 <tr> 拆成单元格文本。
+
+    上游表格存在未闭合的 ``<td>``（下一个 ``<th>`` 直接嵌在单元格内容里），
+    因此不能简单地用 ``<td>(.*?)</td>`` 匹配 —— 那样会把相邻表头吞进上一个单元格。
+    这里按「开标签」切分：一个单元格的内容 = 本标签之后到下一个 th/td 开标签之前。
+    """
+    opens = [
+        (match.start(), match.group(0))
+        for match in re.finditer(r"<t[hd][^>]*>", row_html)
+    ]
+    cells: list[str] = []
+    for index, (pos, tag) in enumerate(opens):
+        end = opens[index + 1][0] if index + 1 < len(opens) else len(row_html)
+        cells.append(_strip_tags(row_html[pos + len(tag) : end]))
+    return cells
+
+
+def _parse_table_pairs(html: str) -> dict[str, str]:
+    """把「<th>标签</th><td>值</td>」形式的表格解析成字典。"""
+    pairs: dict[str, str] = {}
+    for row_html in re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S):
+        cells = _row_cells(row_html)
+        index = 0
+        while index < len(cells) - 1:
+            key, value = cells[index], cells[index + 1]
+            if key and key not in pairs:
+                pairs[key] = value
+            index += 2
+    return pairs
+
+
+def _classify_report(title: str) -> str:
+    """按标题给公告分类。"""
+    if "年度报告" in title and "摘要" not in title:
+        return "年报"
+    if "年度报告摘要" in title:
+        return "年报摘要"
+    if "半年度报告" in title:
+        return "半年报"
+    if "季度报告" in title:
+        return "季报"
+    if "业绩预告" in title or "业绩快报" in title:
+        return "业绩预告"
+    if "利润分配" in title or "权益分派" in title:
+        return "分红"
+    return "公告"
