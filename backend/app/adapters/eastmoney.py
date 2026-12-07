@@ -600,7 +600,7 @@ class EastmoneyAdapter(SourceAdapter):
                     "searchScope": "default",
                     "sort": "default",
                     "pageIndex": 1,
-                    "pageSize": limit,
+                    "pageSize": limit * 2,  # 过滤掉行情异动类自动生成内容后仍能凑满 limit 条
                     "preTag": "",
                     "postTag": "",
                 }
@@ -614,17 +614,23 @@ class EastmoneyAdapter(SourceAdapter):
         rows = (data.get("result") or {}).get("cmsArticleWebOld") or []
         items: list[NewsItem] = []
         for row in rows:
+            title = _strip_tags(str(row.get("title") or ""))
+            summary = _strip_tags(str(row.get("content") or ""))
+            if not title or _is_quote_dump(title, summary):
+                continue
             items.append(
                 NewsItem(
                     external_id=str(row.get("code") or row.get("url") or ""),
-                    title=_strip_tags(str(row.get("title") or "")),
-                    summary=_strip_tags(str(row.get("content") or "")),
+                    title=title,
+                    summary=summary,
                     media_name=str(row.get("mediaName") or ""),
                     url=str(row.get("url") or ""),
                     published_at=str(row.get("date") or ""),
                     source_name=self.capability.label,
                 )
             )
+            if len(items) >= limit:
+                break
         return items
 
     # ------------------------------------------------------------------ 基金
@@ -753,6 +759,20 @@ def _strip_tags(text: str) -> str:
     cleaned = re.sub(r"<[^>]+>", "", text)
     cleaned = cleaned.replace("&nbsp;", " ").replace("&amp;", "&")
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+# 行情异动 / 资金流向类页面由上游自动生成，正文是一串数字，对研判没有价值
+_QUOTE_DUMP_TITLES = ("异动", "资金流向", "龙虎榜", "大宗交易", "盘口", "涨停", "跌停")
+
+
+def _is_quote_dump(title: str, summary: str) -> bool:
+    """判断一条资讯是否是行情数据堆砌的自动生成内容。"""
+    if any(word in title for word in _QUOTE_DUMP_TITLES):
+        return True
+    if len(summary) < 40:
+        return False
+    numeric = sum(1 for ch in summary if ch.isdigit() or ch in ".-% ")
+    return numeric / len(summary) > 0.6
 
 
 def _row_cells(row_html: str) -> list[str]:

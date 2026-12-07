@@ -99,7 +99,9 @@
     var labelStep = Math.max(1, Math.ceil(labels.length / 6));
     labels.forEach(function (label, i) {
       if (i % labelStep !== 0 && i !== labels.length - 1) return;
-      parts.push('<text x="' + x(i) + '" y="' + (height - 8) + '" text-anchor="middle" font-size="11" fill="' + TEXT + '">' + esc(label) + '</text>');
+      var px = x(i);
+      var anchor = px > width - pad.right - 26 ? 'end' : (px < pad.left + 26 ? 'start' : 'middle');
+      parts.push('<text x="' + px + '" y="' + (height - 8) + '" text-anchor="' + anchor + '" font-size="11" fill="' + TEXT + '">' + esc(label) + '</text>');
     });
 
     parts.push('</svg>');
@@ -113,7 +115,7 @@
     var line = opts.line || [];
     var width = opts.width || 880;
     var height = opts.height || 280;
-    var pad = { top: 16, right: 52, bottom: 30, left: 60 };
+    var pad = { top: 16, right: 68, bottom: 30, left: 64 };
     var innerW = width - pad.left - pad.right;
     var innerH = height - pad.top - pad.bottom;
 
@@ -141,7 +143,7 @@
     });
     lineTicks.forEach(function (t) {
       var py = yLine(t);
-      parts.push('<text x="' + (width - pad.right + 8) + '" y="' + (py + 4) + '" font-size="11" fill="' + (opts.lineColor || UP) + '">' + esc(t.toFixed(1)) + '</text>');
+      parts.push('<text x="' + (width - pad.right + 8) + '" y="' + (py + 4) + '" font-size="11" fill="' + (opts.lineColor || UP) + '">' + esc(opts.lineFormat ? opts.lineFormat(t) : fmtNumber(t)) + '</text>');
     });
 
     var barW = Math.max(4, step() * 0.5);
@@ -169,7 +171,8 @@
     labels.forEach(function (label, i) {
       if (i % labelStep !== 0 && i !== labels.length - 1) return;
       var cx = pad.left + step() * (i + 0.5);
-      parts.push('<text x="' + cx + '" y="' + (height - 8) + '" text-anchor="middle" font-size="11" fill="' + TEXT + '">' + esc(label) + '</text>');
+      var anchor = cx > width - pad.right - 26 ? 'end' : 'middle';
+      parts.push('<text x="' + cx + '" y="' + (height - 8) + '" text-anchor="' + anchor + '" font-size="11" fill="' + TEXT + '">' + esc(label) + '</text>');
     });
 
     parts.push('</svg>');
@@ -223,7 +226,8 @@
     points.forEach(function (p, i) {
       if (i % labelStep !== 0 && i !== points.length - 1) return;
       var cx = pad.left + step() * (i + 0.5);
-      parts.push('<text x="' + cx + '" y="' + (height - 8) + '" text-anchor="middle" font-size="11" fill="' + TEXT + '">' + esc(p.date) + '</text>');
+      var anchor = cx > width - pad.right - 26 ? 'end' : 'middle';
+      parts.push('<text x="' + cx + '" y="' + (height - 8) + '" text-anchor="' + anchor + '" font-size="11" fill="' + TEXT + '">' + esc(p.date) + '</text>');
     });
 
     parts.push('</svg>');

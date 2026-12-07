@@ -47,6 +47,18 @@ def save_bundle(bundle: DatasetBundle) -> None:
         )
         rows.append((module, payload))
 
+    # 标量元信息（名称、持仓报告期、模块来源）单独存一行，避免读缓存时丢失
+    rows.append(
+        (
+            "meta",
+            {
+                "name": bundle.name,
+                "holdings_report": bundle.holdings_report,
+                "module_sources": bundle.module_sources,
+            },
+        )
+    )
+
     if not rows:
         return
 
@@ -93,20 +105,25 @@ def load_bundle(
         return None, ""
 
     fields: dict[str, Any] = {}
+    meta: dict[str, Any] = {}
     source_name = ""
     fetched_at = ""
     for row in rows:
         dataset = row["dataset"]
-        field = MODULE_FIELDS.get(dataset)
-        if not field:
-            continue
         try:
             payload = json.loads(row["payload"])
         except (TypeError, ValueError):
             continue
-        fields[field] = payload
         source_name = source_name or row["source_name"]
         fetched_at = max(fetched_at, row["fetched_at"] or "")
+        if dataset == "meta":
+            if isinstance(payload, dict):
+                meta = payload
+            continue
+        field = MODULE_FIELDS.get(dataset)
+        if not field:
+            continue
+        fields[field] = payload
 
     if not fields:
         return None, ""
@@ -117,6 +134,17 @@ def load_bundle(
         source_name=source_name,
         **fields,
     )
+    # 还原元信息；老缓存没有 meta 行时从行情 / 基金概况里兜底取名称
+    bundle.name = str(meta.get("name") or "")
+    bundle.holdings_report = str(meta.get("holdings_report") or "")
+    module_sources = meta.get("module_sources")
+    if isinstance(module_sources, dict):
+        bundle.module_sources = {str(k): str(v) for k, v in module_sources.items()}
+    if not bundle.name:
+        if bundle.quote and bundle.quote.name:
+            bundle.name = bundle.quote.name
+        elif bundle.fund_profile and bundle.fund_profile.name:
+            bundle.name = bundle.fund_profile.name
     return bundle, fetched_at
 
 
@@ -183,7 +211,10 @@ def count_snapshots() -> dict[str, Any]:
     """缓存概览，用于「数据源」面板。"""
     with db_session() as conn:
         row = conn.execute(
-            "SELECT COUNT(*) AS total, MAX(fetched_at) AS latest FROM snapshots"
+            """
+            SELECT COUNT(*) AS total, MAX(fetched_at) AS latest
+              FROM snapshots WHERE dataset != 'meta'
+            """
         ).fetchone()
     return {
         "total": int(row["total"]) if row else 0,

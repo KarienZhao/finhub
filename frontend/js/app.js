@@ -144,10 +144,25 @@
       renderQuickChips();
       renderModuleGuide();
       renderWatchStatusOptions();
+      // 深链接场景下分析结果可能先于元信息返回，这里补渲染一次（报表科目名依赖元信息）
+      if (state.data) renderAll();
     }).catch(function (err) {
       toast('元信息加载失败：' + err.message, true);
     });
     refreshWatchlist();
+    applyDeepLink();
+  }
+
+  // 支持 ?asset=stock&code=600519&view=stock-statements 直接打开某个标的的指定模块
+  function applyDeepLink() {
+    var params = new URLSearchParams(window.location.search);
+    var code = (params.get('code') || params.get('q') || '').trim();
+    if (!code) return;
+    var asset = params.get('asset') === 'fund' ? 'fund' : 'stock';
+    state.deepView = params.get('view') || '';
+    setAssetType(asset);
+    $('searchInput').value = code;
+    analyze(code, asset, params.get('refresh') === '1');
   }
 
   function renderSourcePill() {
@@ -399,9 +414,16 @@
       body: JSON.stringify({ asset_type: assetType, code: code, periods: 24, refresh: !!refresh })
     }).then(function (data) {
       state.data = data;
+      // 地址栏同步成可分享的深链接
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(
+          null, '', '?asset=' + data.asset_type + '&code=' + encodeURIComponent(data.code)
+        );
+      }
       renderSubject();
       renderAll();
-      showView(assetType === 'fund' ? 'fund-overview' : 'stock-overview');
+      showView(state.deepView || (assetType === 'fund' ? 'fund-overview' : 'stock-overview'));
+      state.deepView = '';
       if (data.notes && data.notes.length) {
         $('noteNotice').textContent = data.notes.join('；');
         $('noteNotice').hidden = false;
@@ -797,16 +819,26 @@
 
   function renderFundNav() {
     var a = state.data.analysis;
+    var all = state.data.bundle.fund_nav || [];
+    var nav = all.slice(-state.navRange);
+    var first = nav.length ? nav[0] : null;
+    var last = nav.length ? nav[nav.length - 1] : null;
+    // 区间收益跟随图表当前选中的区间，避免与走势图的区间不一致
+    var rangeReturn = null;
+    if (first && last) {
+      var base = first.acc_nav || first.nav;
+      var end = last.acc_nav || last.nav;
+      if (base) rangeReturn = (end / base - 1) * 100;
+    }
     $('fundMetrics').innerHTML = [
-      metricCard('区间收益', fmtPct(a.total_return), (a.nav_range.from || '') + ' → ' + (a.nav_range.to || ''), (a.total_return || 0) >= 0 ? 'is-up' : 'is-down'),
-      metricCard('年化收益', fmtPct(a.annual_return), '样本 ' + a.nav_points + ' 个净值点', (a.annual_return || 0) >= 0 ? 'is-up' : 'is-down'),
+      metricCard('区间收益', fmtPct(rangeReturn), first && last ? first.date + ' → ' + last.date : '—', (rangeReturn || 0) >= 0 ? 'is-up' : 'is-down'),
+      metricCard('年化收益', fmtPct(a.annual_return), '全样本 ' + a.nav_points + ' 个净值点', (a.annual_return || 0) >= 0 ? 'is-up' : 'is-down'),
       metricCard('年化波动', fmtPct(a.volatility), '最大回撤 ' + fmtPct(a.max_drawdown)),
       metricCard('夏普比率', fmtNum(a.sharpe), '卡玛 ' + fmtNum(a.calmar)),
       metricCard('持仓集中度', fmtPct(a.concentration), '前十大合计'),
       metricCard('综合评分', a.scores.total == null ? '—' : fmtNum(a.scores.total, 1), a.scores.rating + ' · ' + a.scores.rating_label)
     ].join('');
 
-    var nav = (state.data.bundle.fund_nav || []).slice(-state.navRange);
     Charts.line($('navChart'), {
       labels: nav.map(function (p) { return p.date; }),
       values: nav.map(function (p) { return p.acc_nav || p.nav; }),
