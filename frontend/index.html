@@ -25,13 +25,14 @@
         </div>
 
         <div class="nav__group nav__group--open" data-group="stock">
-          <div class="nav__item" data-toggle="stock">
+          <div class="nav__item" data-toggle="stock" data-open="stock-overview" data-asset-tab="stock" title="点击进入个股研判">
             <span class="nav__icon">📈</span>
             <span class="nav__text">
               <strong>个股研判</strong>
               <small>年报 · 财报 · 资讯</small>
             </span>
             <span class="badge badge--check">✓</span>
+            <span class="nav__caret" data-collapse="stock" title="展开 / 收起子菜单">⌄</span>
           </div>
           <div class="nav__sub">
             <a class="nav__subitem" data-view="stock-overview">概览与行情</a>
@@ -44,13 +45,14 @@
         </div>
 
         <div class="nav__group nav__group--open" data-group="fund">
-          <div class="nav__item" data-toggle="fund">
+          <div class="nav__item" data-toggle="fund" data-open="fund-overview" data-asset-tab="fund" title="点击进入基金分析">
             <span class="nav__icon">🧺</span>
             <span class="nav__text">
               <strong>基金分析</strong>
               <small>净值 · 持仓 · 业绩</small>
             </span>
             <span class="badge badge--check">✓</span>
+            <span class="nav__caret" data-collapse="fund" title="展开 / 收起子菜单">⌄</span>
           </div>
           <div class="nav__sub">
             <a class="nav__subitem" data-view="fund-overview">基金概况</a>
@@ -62,13 +64,14 @@
         </div>
 
         <div class="nav__group nav__group--open" data-group="picks">
-          <div class="nav__item" data-toggle="picks">
+          <div class="nav__item" data-toggle="picks" data-open="top" title="点击进入综合 Top5 榜单">
             <span class="nav__icon">🏆</span>
             <span class="nav__text">
               <strong>榜单与推荐</strong>
               <small>潜力 · 老牌 · Top5 · 政策</small>
             </span>
             <span class="badge badge--ghost">NEW</span>
+            <span class="nav__caret" data-collapse="picks" title="展开 / 收起子菜单">⌄</span>
           </div>
           <div class="nav__sub">
             <a class="nav__subitem" data-view="potential">潜力 20</a>
@@ -522,6 +525,7 @@
         <p class="lead" id="phDesc"></p>
         <div class="card">
           <p class="placeholder">请先在上方搜索框输入标的并点击「开始分析」。</p>
+          <button class="btn btn--primary" id="btnPlaceholderSearch">去检索标的</button>
         </div>
       </section>
     </main>

@@ -220,15 +220,38 @@
   // ---------------------------------------------------------------- 事件
 
   function bindEvents() {
-    // 侧边导航
+    // 侧边导航：普通视图
     document.querySelectorAll('[data-view]').forEach(function (node) {
       node.addEventListener('click', function () {
-        showView(node.getAttribute('data-view'));
+        navigate(node.getAttribute('data-view'));
       });
     });
+    // 分组标题：点击进入该模块的默认视图；右侧箭头只负责展开/收起
     document.querySelectorAll('[data-toggle]').forEach(function (node) {
-      node.addEventListener('click', function () {
-        node.parentElement.classList.toggle('nav__group--open');
+      node.addEventListener('click', function (event) {
+        if (event.target.closest('[data-collapse]')) return;
+        var group = node.closest('.nav__group');
+        if (group) group.classList.add('nav__group--open');
+        var tab = node.getAttribute('data-asset-tab');
+        if (tab) setAssetType(tab);
+        var target = node.getAttribute('data-open');
+        if (target) {
+          navigate(target);
+          // 尚未分析过该类型时，直接把焦点交给搜索框
+          var need = target.indexOf('fund-') === 0 ? 'fund' : 'stock';
+          if (target === 'stock-overview' || target === 'fund-overview') {
+            if (!state.data || state.data.asset_type !== need) {
+              setTimeout(function () { $('searchInput').focus(); }, 80);
+            }
+          }
+        }
+      });
+    });
+    document.querySelectorAll('[data-collapse]').forEach(function (node) {
+      node.addEventListener('click', function (event) {
+        event.stopPropagation();
+        var group = node.closest('.nav__group');
+        if (group) group.classList.toggle('nav__group--open');
       });
     });
 
@@ -302,6 +325,10 @@
     });
 
     $('btnSource').addEventListener('click', function () { showView('sources'); });
+    $('btnPlaceholderSearch').addEventListener('click', function () {
+      navigate('search');
+      setTimeout(function () { $('searchInput').focus(); }, 80);
+    });
 
     // 榜单：股票 / 基金切换
     ['potential', 'classic'].forEach(function (group) {
@@ -536,6 +563,16 @@
 
   // ---------------------------------------------------------------- 视图切换
 
+  // 用户主动导航时同步地址栏，刷新后仍停留在同一模块
+  function navigate(name) {
+    showView(name);
+    try {
+      var url = new URL(window.location.href);
+      url.searchParams.set('view', name);
+      history.replaceState(null, '', url.pathname + url.search);
+    } catch (err) { /* 地址栏不可写时不影响导航 */ }
+  }
+
   function showView(name) {
     state.view = name;
     var needs = null;
@@ -557,6 +594,17 @@
     });
     document.querySelectorAll('.nav__item[data-view]').forEach(function (node) {
       node.classList.toggle('is-active', node.getAttribute('data-view') === name);
+    });
+    // 分组标题：当前视图属于该分组时高亮，并保持子菜单展开
+    document.querySelectorAll('.nav__item[data-toggle]').forEach(function (node) {
+      var group = node.closest('.nav__group');
+      var views = group ? Array.prototype.map.call(
+        group.querySelectorAll('.nav__subitem'),
+        function (item) { return item.getAttribute('data-view'); }
+      ) : [];
+      var active = node.getAttribute('data-open') === name || views.indexOf(name) !== -1;
+      node.classList.toggle('is-active', active);
+      if (active && group) group.classList.add('nav__group--open');
     });
 
     if (name === 'watchlist') refreshWatchlist();

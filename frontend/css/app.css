@@ -143,6 +143,19 @@ button, input, select { font-family: inherit; }
 .badge--minus { background: #f2f3f5; color: var(--text-muted); }
 .badge--new { background: #e8f7ee; color: var(--success); }
 
+.nav__caret {
+  flex: 0 0 20px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--text-muted);
+  padding: 3px 2px;
+  border-radius: 4px;
+  transition: transform 0.15s, background 0.15s;
+}
+.nav__caret:hover { background: #e3e7ed; color: var(--text); }
+.nav__group--open > .nav__item .nav__caret { transform: rotate(180deg); }
+
 .nav__sub {
   display: flex;
   flex-direction: column;
@@ -753,8 +766,12 @@ button, input, select { font-family: inherit; }
     border-right: none;
     border-bottom: 1px solid var(--border);
   }
-  .nav { flex-direction: row; overflow-x: auto; }
-  .nav__sub { display: none !important; }
+  .nav { flex-direction: row; overflow-x: auto; gap: 8px; padding-bottom: 6px; }
+  .nav__group { flex: 0 0 auto; }
+  .nav__sub, .nav__caret { display: none !important; }
+  .nav__item { flex: 0 0 auto; white-space: nowrap; padding: 8px 12px; }
+  .nav__text { flex: 0 0 auto; }
+  .nav__text strong, .nav__text small { white-space: nowrap; }
   .sidebar__footer { display: none; }
   .main { padding: 16px; }
   .title { font-size: 24px; }
