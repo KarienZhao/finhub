@@ -231,8 +231,13 @@
         </div>
         <div class="card">
           <div class="card__head">
-            <h2 id="statementTitle">利润表</h2>
-            <span class="count" id="statementCount">0 期</span>
+            <div class="card__head-actions">
+              <h2 id="statementTitle">利润表</h2>
+              <span class="count" id="statementCount">0 期</span>
+            </div>
+            <div class="card__head-actions">
+              <button class="btn btn--outline btn--sm" id="btnExportStatements" disabled title="导出三张报表的 Excel 文件">下载 Excel</button>
+            </div>
           </div>
           <div class="table-wrap" id="statementTable"></div>
         </div>

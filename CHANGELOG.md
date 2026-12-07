@@ -5,6 +5,29 @@
 
 ---
 
+## v0.3.3 · 2026-12-07 · 三大报表 Excel 导出
+
+提交：以 Git 标签 `v0.3.3` 为准（`git rev-parse v0.3.3` 可查看完整提交号）
+
+**改动文件**
+- `backend/app/services/statement_export.py`（新增）、`backend/app/api/routes.py`
+- `backend/requirements.txt`
+- `frontend/index.html`、`frontend/js/app.js`
+- `README.md`
+
+**变更**
+- 新增 `services/statement_export.py`：把资产负债表 / 利润表 / 现金流量表
+  归一化成 xlsx，每张报表一个工作表（行为科目中文名、列为各报告期，合计科目
+  加粗、金额千分位、比率两位小数），附「数据说明」页记录标的、报告期范围、
+  单位、数据源与生成时间。
+- `GET /api/statements/export` 支持代码 / 名称 / 简称输入，跟随前端
+  「仅年报 / 全部报告期」切换，最多导出 20 期；缓存优先，缺模块按模块补采；
+  演示数据返回 404，不导出虚构财报。
+- 前端「三大报表」视图新增「下载 Excel」按钮，按当前筛选模式生成带中文文件名的
+  xlsx，导出期间禁用按钮并给出提示。
+
+---
+
 ## v0.3.2 · 2026-12-07 · 公告 PDF 下载
 
 提交：以 Git 标签 `v0.3.2` 为准（`git rev-parse v0.3.2` 可查看完整提交号）

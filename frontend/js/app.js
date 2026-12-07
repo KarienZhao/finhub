@@ -467,6 +467,7 @@
       markActive('periodTabs', 'data-period', state.periodMode);
       renderStatements();
     });
+    $('btnExportStatements').addEventListener('click', exportStatementsExcel);
     $('reportTabs').addEventListener('click', function (event) {
       var tab = event.target.closest('[data-category]');
       if (!tab) return;
@@ -836,8 +837,36 @@
 
   // ---------------------------------------------------------------- 个股：三大报表
 
+  function exportStatementsExcel() {
+    if (!state.data || state.data.asset_type !== 'stock') {
+      toast('请先分析一只股票，再导出三大报表', true);
+      return;
+    }
+    var code = state.data.code || '';
+    var name = state.data.canonical_name || state.data.name || '';
+    var filename = (name ? name + '_' : '') + code + '_三大报表.xlsx';
+    var url = '/api/statements/export?code=' + encodeURIComponent(code) +
+      '&asset_type=stock&period=' + encodeURIComponent(state.periodMode);
+    var button = $('btnExportStatements');
+    var original = button.textContent;
+    button.disabled = true;
+    button.textContent = '正在生成...';
+    downloadBlob(url, {}, filename).then(function () {
+      toast('三大报表 Excel 已下载');
+    }).catch(function (err) {
+      toast('导出失败：' + err.message, true);
+    }).then(function () {
+      button.textContent = original;
+      button.disabled = false;
+    });
+  }
+
   function renderStatements() {
     var bundle = state.data.bundle;
+    var hasAny = ['balance', 'income', 'cashflow'].some(function (key) {
+      return (bundle[key] || []).length > 0;
+    });
+    $('btnExportStatements').disabled = !hasAny;
     var rows = bundle[state.statement] || [];
     if (state.periodMode === 'annual') {
       var annual = rows.filter(function (r) { return r.is_annual; });

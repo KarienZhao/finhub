@@ -1,15 +1,19 @@
 """REST API 路由。"""
 from __future__ import annotations
 
+import io
 import logging
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
+from ..adapters.base import FetchContext
 from ..adapters.eastmoney import STATEMENT_LABELS
 from ..adapters.registry import registry
+from ..core.config import settings
 from ..models.schemas import (
     ASSET_LABELS,
     DATASET_LABELS,
@@ -29,6 +33,7 @@ from ..services import (
     recommender,
     report_download,
     resolver,
+    statement_export,
     store,
     verdict,
     watchlist,
@@ -355,3 +360,75 @@ async def download_reports_batch(req: ReportBatchDownload) -> Any:
     except Exception as exc:  # noqa: BLE001
         logger.exception("批量下载失败")
         raise HTTPException(status_code=502, detail=f"批量下载失败：{exc}") from exc
+
+
+# ---------------------------------------------------------------------- 三大报表 Excel
+
+
+@router.get("/statements/export")
+async def export_statements(
+    code: str = Query(..., min_length=1, max_length=40),
+    asset_type: AssetType = "stock",
+    period: str = Query("annual", pattern="^(annual|all)$"),
+) -> Any:
+    """把三大报表导出为 Excel（资产负债表 / 利润表 / 现金流量表三个工作表）。"""
+    if asset_type != "stock":
+        raise HTTPException(status_code=400, detail="三大报表目前仅支持股票。")
+
+    resolved = await resolver.resolve(code.strip(), asset_type)
+    if resolved is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"未找到与「{code}」匹配的股票，请确认名称或改用 6 位代码。",
+        )
+
+    wanted = ("balance", "income", "cashflow")
+    # 财报变动较慢，导出时容忍较旧的缓存；缺哪个模块就只补哪个模块
+    bundle, _ = store.load_bundle(asset_type, resolved.code, ttl=7 * 24 * 3600)
+    missing = [module for module in wanted if not (bundle and getattr(bundle, module))]
+    if missing:
+        try:
+            extra = await registry.collect(
+                FetchContext(
+                    asset_type=asset_type,
+                    code=resolved.code,
+                    periods=settings.MAX_PERIODS,
+                    datasets=tuple(missing),
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("报表导出补采失败：%s", exc)
+            extra = None
+        if extra is not None:
+            if bundle is None:
+                bundle = extra
+            else:
+                for module in missing:
+                    setattr(bundle, module, getattr(extra, module, []))
+                if not bundle.name and extra.name:
+                    bundle.name = extra.name
+            if any(getattr(bundle, module) for module in wanted):
+                store.save_bundle(bundle)
+
+    if bundle is None or not any(getattr(bundle, module) for module in wanted):
+        raise HTTPException(status_code=404, detail="暂无三大报表数据，请先分析该标的或稍后重试。")
+
+    # 与「买入评估」一致：演示数据是虚构的，不导出成看似真实的财报文件
+    if statement_export.is_demo(bundle):
+        raise HTTPException(
+            status_code=404,
+            detail="该标的没有可用的真实财报数据（当前为演示数据），无法导出报表。",
+        )
+
+    try:
+        payload = statement_export.build_workbook(bundle, period)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("三大报表 Excel 生成失败")
+        raise HTTPException(status_code=502, detail=f"Excel 生成失败：{exc}") from exc
+
+    filename = quote(statement_export.export_filename(resolved.name, resolved.code))
+    return StreamingResponse(
+        io.BytesIO(payload),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )

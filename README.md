@@ -43,7 +43,7 @@ uvicorn app.main:app --reload --port 8100
 |---|---|
 | 首页（标的检索） | 按代码 / 名称 / 简称检索股票与基金，联想自动去噪排序；分析后回显官方标准全名 |
 | 概览与行情 | 实时价格、涨跌幅、PE / PB、市值、成交额、前复权日线、关键财务快照 |
-| 三大报表 | 利润表 / 资产负债表 / 现金流量表，可切换「仅年报 / 全部报告期」 |
+| 三大报表 | 利润表 / 资产负债表 / 现金流量表，可切换「仅年报 / 全部报告期」；一键下载 Excel（三张工作表 + 数据说明） |
 | 财务分析 | 五维评分（盈利 / 成长 / 偿债 / 营运 / 现金流）、杜邦分解、核心指标趋势、比率明细 |
 | 年报与公告 | 定期报告与公告清单，按类别筛选；支持单份下载 PDF、勾选批量打包下载 |
 | 财经资讯 | 采集网页财经内容并去重落库，可回看历史 |
@@ -188,6 +188,7 @@ finhub/
 | GET | `/api/news?asset_type=&code=` | 已采集的资讯 |
 | GET | `/api/report/download?art_code=&name=` | 下载单份公告 PDF（流式代理，中文文件名） |
 | POST | `/api/report/download/batch` | 批量下载公告 PDF，打包为 zip（最多 60 份） |
+| GET | `/api/statements/export?code=&asset_type=&period=` | 三大报表导出 Excel：三个工作表 + 数据说明；`period=annual/all`；`code` 支持代码/名称/简称；演示数据不导出 |
 | GET | `/api/picks?refresh=true` | 潜力 20 / 老牌 20 / 综合 Top5、市场走向、政策主题映射与样本池（缓存 6 小时） |
 | GET | `/api/policies?refresh=true` | 最新政策与财经新政，含对行业 / 标的的影响（缓存 30 分钟） |
 | POST | `/api/verdict?asset_type=&code=` | 买入评估；`code` 可为代码、名称或简称 |
