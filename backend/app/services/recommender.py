@@ -43,7 +43,9 @@ F_DAY, F_1W, F_1M, F_3M, F_6M, F_1Y, F_2Y, F_3Y, F_YTD, F_SINCE, F_SINCE_DATE = 
     6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
 )
 
-STOCK_UNIVERSE_PAGES = 10  # 1000 只（按总市值降序）
+# 0 = 自动翻页到全部 A 股（含小市值、新股、北交所，约 5900 只）。
+# 榜单评分仍会按需筛选，但样本池覆盖全市场，不再只取市值前 1000。
+STOCK_UNIVERSE_PAGES = 0
 
 
 # ---------------------------------------------------------------------- 工具
@@ -1000,7 +1002,7 @@ async def build_picks() -> dict[str, Any]:
             "universe": {
                 "stocks": len(pool),
                 "funds": len(funds),
-                "stock_note": f"沪深 A 股按总市值降序取前 {len(snapshot)} 只，剔除 ST 与无财报数据标的",
+                "stock_note": f"全市场 A 股样本 {len(snapshot)} 只（沪深主板/创业板/科创板 + 北交所，含小市值与新股），剔除 ST 与无财报数据标的",
                 "fund_note": "开放式股票型 / 混合型 / 指数型基金业绩排行（剔除同名 C 类份额）",
             },
             "market": market,

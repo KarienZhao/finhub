@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "exported_at": "2026-12-08 14:19:32",
+  "count": 5,
+  "items": [
+    {
+      "asset_type": "stock",
+      "code": "300759",
+      "name": "康龙化成",
+      "note": "",
+      "rating": "A",
+      "score": 75.2,
+      "status": "watching"
+    },
+    {
+      "asset_type": "stock",
+      "code": "603259",
+      "name": "药明康德",
+      "note": "",
+      "rating": "A+",
+      "score": 86.6,
+      "status": "watching"
+    },
+    {
+      "asset_type": "stock",
+      "code": "603236",
+      "name": "移远通信",
+      "note": "",
+      "rating": "B",
+      "score": 69.6,
+      "status": "watching"
+    },
+    {
+      "asset_type": "stock",
+      "code": "688018",
+      "name": "乐鑫科技",
+      "note": "",
+      "rating": "A+",
+      "score": 86.7,
+      "status": "watching"
+    },
+    {
+      "asset_type": "stock",
+      "code": "603893",
+      "name": "瑞芯微",
+      "note": "",
+      "rating": "A+",
+      "score": 87.2,
+      "status": "watching"
+    }
+  ]
+}

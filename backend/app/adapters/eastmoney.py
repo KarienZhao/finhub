@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from ..core.config import settings
+from ..core.config import DATA_DIR, settings
 from ..models.schemas import (
     FUND_DATASETS,
     STOCK_DATASETS,
@@ -95,9 +95,11 @@ INCOME_COLUMNS = (
 )
 
 # 现金流量表
+# 注：东财 RPT_DMSK_FN_CASHFLOW 中 END_CCE / BEGIN_CCE / 各项 PAY_* 多数个股返回 null，
+# 直接用会整行显示「—」。这里只保留实际稳定有值的 8 个字段。
 CASHFLOW_COLUMNS = (
     "SECUCODE,REPORT_DATE,NOTICE_DATE,NETCASH_OPERATE,NETCASH_INVEST,NETCASH_FINANCE,"
-    "CONSTRUCT_LONG_ASSET,SALES_SERVICES,PAY_STAFF_CASH,END_CCE"
+    "CONSTRUCT_LONG_ASSET,SALES_SERVICES,PAY_STAFF_CASH,RECEIVE_INVEST_INCOME,CCE_ADD"
 )
 
 # 三大报表的中文科目名（前端直接展示）
@@ -135,6 +137,8 @@ STATEMENT_LABELS: dict[str, str] = {
     "CONSTRUCT_LONG_ASSET": "购建固定资产等支出",
     "SALES_SERVICES": "销售商品收到的现金",
     "PAY_STAFF_CASH": "支付给职工的现金",
+    "RECEIVE_INVEST_INCOME": "取得投资收益收到的现金",
+    "CCE_ADD": "现金及等价物净增加额",
     "END_CCE": "期末现金及等价物",
 }
 
@@ -702,53 +706,248 @@ class EastmoneyAdapter(SourceAdapter):
 
     # ------------------------------------------------------------------ 批量筛选
 
-    async def fetch_market_snapshot(self, pages: int = 10, page_size: int = 100) -> list[dict[str, Any]]:
-        """按总市值从大到小拉取沪深 A 股行情快照。
+    # 覆盖全部 A 股：沪深主板/创业板/科创板约 5567 只 + 北交所约 370 只。
+    MARKET_FS = (
+        "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",  # 沪深主板 + 创业板 + 科创板
+        "m:0+t:81+s:2048",                       # 北交所
+    )
 
-        用于「榜单筛选」：一次请求拿 100 只股票的价格、估值、市值、行业与上市日期。
-        push2 行情主机限流严重（并发或高频会直接断开连接），这里串行 + 多主机重试，
-        单页失败不阻断整体流程。
+    @staticmethod
+    def _all_stocks_cache_path():
+        from pathlib import Path
+
+        return Path(DATA_DIR) / "all_stocks.json"
+
+    async def fetch_all_stocks(self, use_cache: bool = True) -> list[dict[str, Any]]:
+        """从 datacenter-web 拉取**全部 A 股**基础列表（含小市值、新股、北交所、ST）。
+
+        使用 ``RPT_F10_BASIC_ORGINFO``（与财报同源的通用报表接口），
+        相比 push2 行情列表限流宽松，一次分页即可覆盖全部 5000+ 标的。
+        结果落盘缓存（7 天），避免重复请求。
+        返回字段：code / name / market / list_date / security_type。
         """
+        cache_path = self._all_stocks_cache_path()
+        if use_cache and cache_path.exists():
+            try:
+                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                items = cached.get("items") or []
+                if items:
+                    return items
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("读取全量 A 股缓存失败：%s", exc)
+
+        rows: list[dict[str, Any]] = []
+        page = 1
+        page_size = 500
+        while True:
+            params = {
+                "reportName": "RPT_F10_BASIC_ORGINFO",
+                "columns": "SECURITY_CODE,SECURITY_NAME_ABBR,SECURITY_TYPE,SECUCODE,LISTING_DATE",
+                "pageNumber": page,
+                "pageSize": page_size,
+                "source": "WEB",
+                "client": "WEB",
+                "sortColumns": "SECURITY_CODE",
+                "sortTypes": 1,
+            }
+            try:
+                data = await self._get_json(
+                    f"{settings.EM_DATA_URL}/api/data/v1/get",
+                    params,
+                    referer="https://data.eastmoney.com/",
+                    attempts=3,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("全量股票列表第 %s 页拉取失败：%s", page, exc)
+                break
+            result = data.get("result") or {}
+            batch = result.get("data") or []
+            if not batch:
+                break
+            for row in batch:
+                code = str(row.get("SECURITY_CODE") or "").strip()
+                name = str(row.get("SECURITY_NAME_ABBR") or "").strip()
+                if not code or len(code) != 6 or not code.isdigit() or not name:
+                    continue
+                # 只保留沪深北 A 股（含风险警示板 / ST），剔除新三板 / 老三板 / B 股 / CDR
+                security_type = str(row.get("SECURITY_TYPE") or "")
+                if "A股" not in security_type or "存托凭证" in security_type:
+                    continue
+                # 剔除退市 / 退市整理期标的（名称带「退」，或早年退市的 PT 股）
+                if "退" in name or name.upper().startswith("PT"):
+                    continue
+                secucode = str(row.get("SECUCODE") or "")
+                if "." in secucode:
+                    exch = secucode.split(".")[-1]
+                elif code.startswith(("60", "68")):
+                    exch = "SH"
+                elif code.startswith(("00", "30")):
+                    exch = "SZ"
+                else:
+                    exch = "BJ"
+                rows.append(
+                    {
+                        "code": code,
+                        "name": name,
+                        "market": exch,
+                        "list_date": str(row.get("LISTING_DATE") or "")[:10],
+                        "security_type": str(row.get("SECURITY_TYPE") or ""),
+                    }
+                )
+            total = int(result.get("count") or 0)
+            if page * page_size >= total or page > 60:
+                break
+            page += 1
+            await asyncio.sleep(0.15)
+        logger.info("全量 A 股列表拉取完成：%s 只", len(rows))
+        if rows:
+            try:
+                from datetime import datetime
+
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                cache_path.write_text(
+                    json.dumps(
+                        {
+                            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "count": len(rows),
+                            "items": rows,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("写入全量 A 股缓存失败：%s", exc)
+        return rows
+
+    @staticmethod
+    def _snapshot_cache_path():
+        from pathlib import Path
+
+        return Path(DATA_DIR) / "market_snapshot.json"
+
+    def _read_snapshot_cache(self, max_age: int = 6 * 3600) -> list[dict[str, Any]]:
+        """读取磁盘上的全市场快照缓存（避免每次拉 60 页触发限流）。"""
+        path = self._snapshot_cache_path()
+        if not path.exists():
+            return []
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+            fetched = cached.get("fetched_at", "")
+            rows = cached.get("items") or []
+            if not rows:
+                return []
+            from datetime import datetime
+
+            age = (datetime.now() - datetime.strptime(fetched, "%Y-%m-%d %H:%M:%S")).total_seconds()
+            if age <= max_age:
+                return rows
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("读取全市场快照缓存失败：%s", exc)
+        return []
+
+    def _write_snapshot_cache(self, rows: list[dict[str, Any]]) -> None:
+        path = self._snapshot_cache_path()
+        try:
+            from datetime import datetime
+
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(
+                    {
+                        "fetched_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "count": len(rows),
+                        "items": rows,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("写入全市场快照缓存失败：%s", exc)
+
+    async def fetch_market_snapshot(
+        self, pages: int = 0, page_size: int = 100, use_cache: bool = True
+    ) -> list[dict[str, Any]]:
+        """按总市值从大到小拉取**全部** A 股行情快照（含小市值、新股、北交所）。
+
+        ``pages=0`` 表示自动翻到所有页（以接口返回的 ``total`` 为准），
+        完整覆盖约 5900 只标的。用于「榜单筛选」与全市场样本池。
+        结果缓存到磁盘 6 小时，避免频繁翻页触发 push2 限流。
+        """
+        if use_cache:
+            cached = self._read_snapshot_cache()
+            if cached:
+                logger.info("使用全市场快照磁盘缓存：%s 只", len(cached))
+                return cached
+
         hosts = list(QUOTE_HOSTS)
         rows: list[dict[str, Any]] = []
-        for page in range(1, pages + 1):
-            params = {
-                "pn": page,
-                "pz": page_size,
-                "po": 1,
-                "np": 1,
-                "fltt": 2,
-                "invt": 2,
-                "fs": "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
-                "fields": "f2,f3,f8,f9,f12,f14,f20,f21,f23,f26,f100,f115",
-                "fid": "f20",
-            }
-            diff: list[dict[str, Any]] = []
-            for attempt in range(6):
-                host = hosts[attempt % len(hosts)]
-                if not self._host_available(host):
+        seen: set[str] = set()
+
+        for fs in self.MARKET_FS:
+            page = 1
+            total_pages = pages if pages > 0 else 1
+            while page <= total_pages:
+                params = {
+                    "pn": page,
+                    "pz": page_size,
+                    "po": 1,
+                    "np": 1,
+                    "fltt": 2,
+                    "invt": 2,
+                    "fs": fs,
+                    "fields": "f2,f3,f8,f9,f12,f14,f20,f21,f23,f26,f100,f115",
+                    "fid": "f20",
+                }
+                diff: list[dict[str, Any]] = []
+                page_total = 0
+                for attempt in range(6):
+                    host = hosts[attempt % len(hosts)]
+                    if not self._host_available(host):
+                        continue
+                    try:
+                        data = await self._get_json(
+                            f"{host}/api/qt/clist/get",
+                            params,
+                            referer="https://quote.eastmoney.com/",
+                            attempts=QUOTE_ATTEMPTS,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        self._mark_host_failed(host)
+                        logger.debug("行情列表第 %s 页第 %s 次失败：%s", page, attempt + 1, exc)
+                        await asyncio.sleep(0.6 * (attempt + 1))
+                        continue
+                    self._mark_host_ok(host)
+                    payload = data.get("data") or {}
+                    diff = payload.get("diff") or []
+                    page_total = int(payload.get("total") or 0)
+                    if diff:
+                        break
+                    await asyncio.sleep(0.4)
+                if not diff:
+                    logger.warning("行情列表 %s 第 %s 页获取失败，已跳过", fs, page)
+                    # 已知 total 时别在中间页失败后无限重试；翻到下一页
+                    if pages <= 0 and page_total and page >= (page_total + page_size - 1) // page_size:
+                        break
+                    page += 1
+                    if pages <= 0 and page_total == 0:
+                        break
                     continue
-                try:
-                    data = await self._get_json(
-                        f"{host}/api/qt/clist/get",
-                        params,
-                        referer="https://quote.eastmoney.com/",
-                        attempts=QUOTE_ATTEMPTS,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    self._mark_host_failed(host)
-                    logger.debug("行情列表第 %s 页第 %s 次失败：%s", page, attempt + 1, exc)
-                    await asyncio.sleep(0.6 * (attempt + 1))
-                    continue
-                self._mark_host_ok(host)
-                diff = (data.get("data") or {}).get("diff") or []
-                if diff:
-                    break
-                await asyncio.sleep(0.4)
-            if not diff:
-                logger.warning("行情列表第 %s 页获取失败，已跳过", page)
-                continue
-            rows.extend(diff)
+                # 自动分页：第一次成功时根据 total 计算总页数
+                if pages <= 0 and page_total:
+                    total_pages = max(1, (page_total + page_size - 1) // page_size)
+                for item in diff:
+                    code = str(item.get("f12") or "")
+                    if code and code not in seen:
+                        seen.add(code)
+                        rows.append(item)
+                page += 1
+                # push2 对高频翻页敏感，页间稍作停顿，避免触发限流熔断
+                await asyncio.sleep(0.35)
+        logger.info("全市场快照拉取完成：%s 只（含沪深/北交所）", len(rows))
+        if len(rows) >= 50:
+            self._write_snapshot_cache(rows)
         return rows
 
     async def fetch_bulk_indicators(

@@ -11,8 +11,9 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from ..adapters.base import FetchContext
-from ..adapters.eastmoney import STATEMENT_LABELS
+from ..adapters.eastmoney import STATEMENT_LABELS, EastmoneyAdapter
 from ..adapters.registry import registry
+from ..adapters.tushare import TushareAdapter
 from ..core.config import settings
 from ..models.schemas import (
     ASSET_LABELS,
@@ -25,10 +26,12 @@ from ..models.schemas import (
     AssetType,
     ReportBatchDownload,
     WatchCreate,
+    WatchImport,
     WatchUpdate,
 )
 from ..services import (
     collector,
+    eligibility,
     policy,
     recommender,
     report_download,
@@ -46,6 +49,51 @@ router = APIRouter(prefix="/api")
 # 全市场级别缓存有效期：榜单 6 小时，政策雷达 30 分钟
 PICKS_TTL = 6 * 3600
 POLICY_TTL = 1800
+
+# 全市场样本池适配器（复用实例，进程内缓存 / 磁盘缓存）
+_universe_adapter: TushareAdapter | None = None
+_market_adapter: EastmoneyAdapter | None = None
+
+
+async def _force_collect_modules(
+    code: str, asset_type: str, modules: tuple[str, ...]
+) -> Any:
+    """强制重新采集指定模块（导出前调用，确保拿到最新财报 / 指标）。
+
+    返回合并后的 DatasetBundle；采集失败时仍返回旧的缓存包，由调用方决定是否拦截。
+    """
+    bundle, _ = store.load_bundle(asset_type, code, ttl=7 * 24 * 3600)
+    try:
+        extra = await registry.collect(
+            FetchContext(
+                asset_type=asset_type,
+                code=code,
+                periods=settings.MAX_PERIODS,
+                datasets=modules,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("强制采集 %s 失败：%s", modules, exc)
+        return bundle
+    if extra is None:
+        return bundle
+    if bundle is None:
+        bundle = extra
+    else:
+        for module in modules:
+            value = getattr(extra, module, None)
+            if value:
+                setattr(bundle, module, value)
+            bundle.module_sources.pop(module, None)
+            if value:
+                bundle.module_sources[module] = extra.module_sources.get(
+                    module, extra.source_name
+                )
+        if not bundle.name and extra.name:
+            bundle.name = extra.name
+    if any(getattr(bundle, module, None) for module in modules):
+        store.save_bundle(bundle)
+    return bundle
 
 
 # ---------------------------------------------------------------------- 元信息
@@ -69,6 +117,132 @@ async def get_meta() -> dict[str, Any]:
         "sources": registry.describe(),
         "statement_labels": STATEMENT_LABELS,
         "cache": store.count_snapshots(),
+    }
+
+
+@router.get("/universe")
+async def get_universe(
+    q: str = Query(default="", max_length=40),
+    market: str = Query(default="", max_length=8),
+    limit: int = Query(default=50, ge=1, le=500),
+    page: int = Query(default=1, ge=1),
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """全市场 A 股样本池（含小市值、新股、北交所）。
+
+    优先用东方财富全市场快照（带行情 / 市值），失败时回退到 Tushare stock_basic。
+    ``q`` 按代码 / 名称筛选；``market`` 按 SH/SZ/BJ 过滤；``refresh=true`` 强制刷新。
+    """
+    global _market_adapter, _universe_adapter
+
+    items: list[dict[str, Any]] = []
+    source = ""
+
+    # 主来源：东财 F10 全量 A 股列表（datacenter 接口，限流宽松，已剔除退市）
+    if _market_adapter is None:
+        _market_adapter = EastmoneyAdapter()
+    stocks = await _market_adapter.fetch_all_stocks(use_cache=not refresh)
+    if stocks:
+        source = "东方财富 · 全量 A 股（含小市值 / 新股 / 北交所，剔除退市）"
+        # 若本地有行情快照缓存，补充价格与市值（非必需，缺失不影响样本池）
+        quote_map: dict[str, dict[str, Any]] = {}
+        try:
+            snapshot = _market_adapter._read_snapshot_cache()
+            for row in snapshot:
+                code = str(row.get("f12") or "")
+                if code:
+                    quote_map[code] = row
+        except Exception:  # noqa: BLE001
+            pass
+        for stock in stocks:
+            quote = quote_map.get(stock["code"], {})
+            name = stock["name"]
+            sec_type = stock.get("security_type", "")
+            # 风险等级：high = ST/*ST/风险警示板（含退市风险），normal = 正常
+            is_risk = (
+                "ST" in name.upper()
+                or "风险警示" in sec_type
+                or "退" in name
+            )
+            items.append(
+                {
+                    "code": stock["code"],
+                    "name": name,
+                    "market": stock["market"],
+                    "price": quote.get("f2"),
+                    "total_mv": quote.get("f20"),
+                    "industry": "",
+                    "list_date": stock.get("list_date", ""),
+                    "security_type": sec_type,
+                    "risk": "high" if is_risk else "normal",
+                    "risk_note": (
+                        "风险警示标的（ST/*ST），存在退市风险，交易规则与主板不同，请谨慎。"
+                        if is_risk
+                        else ""
+                    ),
+                }
+            )
+
+    # 回退：Tushare 全量列表（token 已配置时）
+    if not items:
+        if _universe_adapter is None:
+            _universe_adapter = TushareAdapter()
+        configured, _ = _universe_adapter.is_configured()
+        if configured:
+            universe = await _universe_adapter.fetch_stock_universe()
+            if universe:
+                source = "Tushare Pro · stock_basic"
+                items = [
+                    {
+                        "code": x["code"],
+                        "name": x["name"],
+                        "market": x["market"],
+                        "price": None,
+                        "total_mv": None,
+                        "industry": x.get("industry", ""),
+                        "list_date": x.get("list_date", ""),
+                        "security_type": "",
+                    }
+                    for x in universe
+                    if "退" not in x["name"]
+                ]
+
+    if not items:
+        raise HTTPException(
+            status_code=502,
+            detail="全市场样本池暂时无法加载（行情接口限流冷却中），请稍后重试。",
+        )
+
+    filtered = items
+    if market:
+        m = market.upper()
+        filtered = [x for x in filtered if x["market"] == m]
+    keyword = q.strip().lower()
+    if keyword:
+        filtered = [
+            x for x in filtered
+            if x["code"].startswith(keyword) or keyword in x["name"].lower()
+        ]
+
+    risk_count = sum(
+        1 for x in items
+        if x.get("risk") == "high"
+        or "ST" in x["name"].upper()
+        or "风险警示" in x.get("security_type", "")
+    )
+    return {
+        "total": len(items),
+        "filtered": len(filtered),
+        "source": source,
+        "by_market": {
+            "SH": sum(1 for x in items if x["market"] == "SH"),
+            "SZ": sum(1 for x in items if x["market"] == "SZ"),
+            "BJ": sum(1 for x in items if x["market"] == "BJ"),
+        },
+        "risk_count": risk_count,
+        "page": page,
+        "pages": max(1, (len(filtered) + limit - 1) // limit),
+        "items": filtered[(page - 1) * limit : page * limit],
     }
 
 
@@ -193,6 +367,31 @@ async def list_watch(
 ) -> dict[str, Any]:
     items = watchlist.list_items(status=status, asset_type=asset_type, limit=limit)
     return {"items": items, "total": len(items)}
+
+
+@router.get("/watchlist/export")
+async def export_watchlist() -> dict[str, Any]:
+    """导出全部自选为可版本化的 JSON 快照。"""
+    return watchlist.export_snapshot()
+
+
+@router.get("/watchlist/snapshot")
+async def get_watchlist_snapshot() -> dict[str, Any]:
+    """读取仓库内已同步到 GitHub 的自选快照文件。"""
+    return watchlist.load_snapshot()
+
+
+@router.post("/watchlist/snapshot")
+async def save_watchlist_snapshot() -> dict[str, Any]:
+    """把当前本地自选写入快照文件（随后由维护者提交到 GitHub）。"""
+    return watchlist.save_snapshot()
+
+
+@router.post("/watchlist/import")
+async def import_watchlist(body: WatchImport) -> dict[str, Any]:
+    """从 JSON 快照批量导入自选（幂等，已存在则更新）。"""
+    count = watchlist.import_items(body.items)
+    return {"ok": True, "imported": count, "total": len(watchlist.list_items(limit=10000))}
 
 
 @router.get("/watchlist/{asset_type}/{code}")
@@ -323,6 +522,50 @@ async def post_verdict(
         raise HTTPException(status_code=502, detail=f"买入评估失败：{exc}") from exc
 
 
+# ---------------------------------------------------------------------- 账户可购买性
+
+
+@router.get("/eligibility")
+async def check_eligibility(
+    code: str = Query(..., min_length=1, max_length=40),
+    name: str = Query(default="", max_length=100),
+) -> dict[str, Any]:
+    """判断股票普通证券账户是否可买（按代码/名称的规则判断）。
+
+    输入代码或名称均可；传入名称可辅助识别 ST / 退市等风险状态。
+    代码支持 6 位数字或带后缀（600519 / 600519.SH）。
+    """
+    raw = code.strip()
+    import re as _re
+
+    resolved_name = name.strip()
+    code_only = ""
+
+    if _re.fullmatch(r"\d{6}", raw):
+        # 纯 6 位代码：直接判断，并尽量补全标准名称（含 ST 标识）
+        code_only = raw
+        if not resolved_name:
+            resolved = await resolver.resolve(raw, "stock")
+            if resolved:
+                resolved_name = resolved.name
+    elif _re.fullmatch(r"\d{6}\.(SH|SZ|BJ)", raw, flags=_re.IGNORECASE):
+        # 带市场后缀的代码
+        code_only = raw.split(".")[0]
+        if not resolved_name:
+            resolved = await resolver.resolve(code_only, "stock")
+            if resolved:
+                resolved_name = resolved.name
+    else:
+        # 名称 / 简称：先解析成代码
+        resolved = await resolver.resolve(raw, "stock")
+        if resolved is None:
+            raise HTTPException(status_code=404, detail=f"未找到与「{raw}」匹配的股票，请确认名称或改用 6 位代码。")
+        code_only = resolved.code
+        resolved_name = resolved_name or resolved.name
+
+    return eligibility.check(code_only, resolved_name)
+
+
 # ---------------------------------------------------------------------- PDF 下载
 
 
@@ -383,32 +626,8 @@ async def export_statements(
         )
 
     wanted = ("balance", "income", "cashflow")
-    # 财报变动较慢，导出时容忍较旧的缓存；缺哪个模块就只补哪个模块
-    bundle, _ = store.load_bundle(asset_type, resolved.code, ttl=7 * 24 * 3600)
-    missing = [module for module in wanted if not (bundle and getattr(bundle, module))]
-    if missing:
-        try:
-            extra = await registry.collect(
-                FetchContext(
-                    asset_type=asset_type,
-                    code=resolved.code,
-                    periods=settings.MAX_PERIODS,
-                    datasets=tuple(missing),
-                )
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("报表导出补采失败：%s", exc)
-            extra = None
-        if extra is not None:
-            if bundle is None:
-                bundle = extra
-            else:
-                for module in missing:
-                    setattr(bundle, module, getattr(extra, module, []))
-                if not bundle.name and extra.name:
-                    bundle.name = extra.name
-            if any(getattr(bundle, module) for module in wanted):
-                store.save_bundle(bundle)
+    # 导出前强制重新采集，避免使用过期财报做出错误判断
+    bundle = await _force_collect_modules(resolved.code, asset_type, wanted)
 
     if bundle is None or not any(getattr(bundle, module) for module in wanted):
         raise HTTPException(status_code=404, detail="暂无三大报表数据，请先分析该标的或稍后重试。")
@@ -454,31 +673,8 @@ async def export_analysis(
         )
 
     wanted = ("balance", "income", "cashflow", "indicators")
-    bundle, _ = store.load_bundle(asset_type, resolved.code, ttl=7 * 24 * 3600)
-    missing = [module for module in wanted if not (bundle and getattr(bundle, module))]
-    if missing:
-        try:
-            extra = await registry.collect(
-                FetchContext(
-                    asset_type=asset_type,
-                    code=resolved.code,
-                    periods=settings.MAX_PERIODS,
-                    datasets=tuple(missing),
-                )
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("比率导出补采失败：%s", exc)
-            extra = None
-        if extra is not None:
-            if bundle is None:
-                bundle = extra
-            else:
-                for module in missing:
-                    setattr(bundle, module, getattr(extra, module, []))
-                if not bundle.name and extra.name:
-                    bundle.name = extra.name
-            if any(getattr(bundle, module) for module in wanted):
-                store.save_bundle(bundle)
+    # 导出前强制重新采集，确保比率明细基于最新财报计算
+    bundle = await _force_collect_modules(resolved.code, asset_type, wanted)
 
     if bundle is None or not any(getattr(bundle, module) for module in wanted):
         raise HTTPException(status_code=404, detail="暂无财务分析数据，请先分析该标的或稍后重试。")

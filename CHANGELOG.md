@@ -5,6 +5,45 @@
 
 ---
 
+## v0.5.0 · 2026-12-08 · 全市场样本池、账户可购买性、自选同步与 Tushare 接入
+
+提交：以 Git 标签 `v0.5.0` 为准（`git rev-parse v0.5.0` 可查看完整提交号）
+
+**改动文件**
+- `backend/app/adapters/eastmoney.py`、`backend/app/adapters/tushare.py`
+- `backend/app/services/collector.py`、`backend/app/services/recommender.py`
+- `backend/app/services/watchlist.py`、`backend/app/services/eligibility.py`（新增）
+- `backend/app/api/routes.py`、`backend/app/models/schemas.py`
+- `backend/app/core/config.py`、`backend/requirements.txt`、`.gitignore`
+- `frontend/index.html`、`frontend/js/app.js`、`frontend/css/app.css`
+- `data/watchlist.json`（新增，自选快照）
+
+**变更**
+- 三大报表展示优化：现金流量表剔除上游恒为空的 `END_CCE`，改用实际有值的
+  `CCE_ADD` / `RECEIVE_INVEST_INCOME`；表格改按所有期科目并集渲染并过滤全空行；
+  报表类型与报告期两组 tab 增加独立标签分组；「全部报告期」最多展示 12 期；
+  新股暂无年报时自动回退展示全部期并提示。
+- 全市场样本池：`GET /api/universe` 覆盖沪深北全部 A 股（约 5788 只，含小市值 /
+  新股 / 北交所），基于东财 F10 `RPT_F10_BASIC_ORGINFO`，结果落盘缓存 7 天；
+  剔除退市、PT 及新三板 / B 股；榜单样本从「市值前 1000」扩到全市场。
+- 风险警示：样本池 ST / *ST / 风险警示板标的标红「⚠ 高风险」，统计风险数量；
+  个股抬头对 ST / 退市标的显示红色警示；「账户可购买性」模块说明退市整理期风险。
+- 账户可购买性查询：`GET /api/eligibility?code=` 按代码 / 名称判断所属板块
+  （沪深主板 / 创业板 / 科创板 / 北交所）与普通账户能否直接买入，列出所需权限
+  （资产 / 交易经验门槛）与风险提示，前端新增独立视图。
+- 自选同步到 GitHub：新增 `GET/POST /api/watchlist/export|import|snapshot`，
+  自选导出为版本化 `data/watchlist.json`，支持保存快照 / 导出 JSON / 导入 JSON，
+  幂等合并，可随仓库提交实现跨设备同步与回退。
+- Tushare Pro 接入：配置 `TUSHARE_TOKEN` 后自动启用授权数据源（行情 / 三大报表
+  备份 + 全量股票列表），`.env` 加载支持 python-dotenv，**token 不入库**。
+- 强制刷新：年报公告、三大报表、业绩指标、财经资讯每次查询都重新采集，
+  行情 / K线 / 净值仍走缓存；Excel 导出前同样强制拉取最新财报。
+
+**安全说明**
+- Token 仅写入本地 `.env`（`.gitignore` 已忽略），仓库仅保留空的 `.env.example` 模板。
+
+---
+
 ## v0.4.0 · 2026-12-08 · 指标名词解释、比率明细导出与基金概况修复
 
 提交：以 Git 标签 `v0.4.0` 为准（`git rev-parse v0.4.0` 可查看完整提交号）

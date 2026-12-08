@@ -2,13 +2,19 @@
 
 对应 content-hub 的「选题库」：分析完的标的可以一键沉淀，
 支持备注、评级与状态流转（观察中 / 研究中 / 已持有 / 已放弃）。
+支持导出/导入 JSON 快照，便于把本地自选纳入 GitHub 版本化管理。
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
+from ..core.config import BASE_DIR
 from ..core.database import db_session, row_to_dict
 from ..models.schemas import WATCH_STATUS_LABELS, WatchCreate
+
+# 版本化的自选快照文件（纳入 Git，便于跨设备同步与回退）
+WATCHLIST_FILE = BASE_DIR / "data" / "watchlist.json"
 
 
 def add(body: WatchCreate) -> dict[str, Any]:
@@ -121,6 +127,76 @@ def list_items(
             params,
         ).fetchall()
     return [_decorate(row_to_dict(row) or {}) for row in rows]
+
+
+def export_snapshot() -> dict[str, Any]:
+    """把全部自选导出成可版本化的快照结构（不含运行态字段）。"""
+    items = list_items(limit=10000)
+    clean = [
+        {
+            "asset_type": item.get("asset_type", "stock"),
+            "code": item.get("code", ""),
+            "name": item.get("name", ""),
+            "note": item.get("note", ""),
+            "rating": item.get("rating", ""),
+            "score": item.get("score", 0),
+            "status": item.get("status", "watching"),
+        }
+        for item in items
+        if item.get("code")
+    ]
+    return {
+        "version": 1,
+        "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "count": len(clean),
+        "items": clean,
+    }
+
+
+def save_snapshot(path: Any = None) -> dict[str, Any]:
+    """把当前自选写成本地 JSON 文件（供 Git 跟踪）。"""
+    import json
+
+    target = path or WATCHLIST_FILE
+    snapshot = export_snapshot()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return snapshot
+
+
+def load_snapshot(path: Any = None) -> dict[str, Any]:
+    """读取仓库内的自选快照文件。"""
+    import json
+
+    target = path or WATCHLIST_FILE
+    if not target.exists():
+        return {"version": 1, "exported_at": "", "count": 0, "items": []}
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+def import_items(items: list[dict[str, Any]]) -> int:
+    """从快照批量导入自选（幂等：已存在则更新）。返回处理条数。"""
+    count = 0
+    for raw in items:
+        code = str(raw.get("code") or "").strip()
+        if not code or len(code) > 20:
+            continue
+        body = WatchCreate(
+            asset_type="fund" if raw.get("asset_type") == "fund" else "stock",
+            code=code,
+            name=str(raw.get("name") or "")[:100],
+            note=str(raw.get("note") or "")[:2000],
+            rating=str(raw.get("rating") or "")[:10],
+            score=float(raw.get("score") or 0),
+        )
+        add(body)
+        status = str(raw.get("status") or "").strip()
+        if status:
+            update(body.asset_type, code, status=status[:30])
+        count += 1
+    return count
 
 
 def _decorate(data: dict[str, Any] | None) -> dict[str, Any]:

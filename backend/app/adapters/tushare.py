@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from ..core.config import settings
+from ..core.config import DATA_DIR, settings
 from ..models.schemas import (
     DatasetBundle,
     IndicatorRow,
@@ -49,11 +49,104 @@ class TushareAdapter(SourceAdapter):
 
     def __init__(self) -> None:
         self._client: httpx.AsyncClient | None = None
+        self._universe_cache: list[dict[str, Any]] | None = None
 
     def is_configured(self) -> tuple[bool, str]:
         if not settings.TUSHARE_TOKEN:
             return False, f"未配置 {self.capability.credential_env}"
         return True, ""
+
+    def _universe_cache_path(self):
+        from pathlib import Path
+
+        return Path(DATA_DIR) / "universe.json"
+
+    async def fetch_stock_universe(self, force: bool = False) -> list[dict[str, Any]]:
+        """拉取全量 A 股列表（含小市值、新股、北交所），作为权威样本池。
+
+        Tushare ``stock_basic`` 一次可返回全部上市股票（约 5500+ 只），但该接口
+        有频率限制（约 1 次/分钟），因此结果同时缓存到内存与磁盘 JSON：
+        - 内存缓存命中直接返回；
+        - 磁盘缓存存在时直接读取（重启后仍可用）；
+        - 仅当两者都没有时才请求接口，避免频繁调用触发限流。
+        返回字段：code / name / area / industry / list_date / market。
+        """
+        if self._universe_cache is not None and not force:
+            return self._universe_cache
+
+        cache_path = self._universe_cache_path()
+        if not force and cache_path.exists():
+            try:
+                import json
+
+                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                items = cached.get("items") or []
+                if items:
+                    self._universe_cache = items
+                    logger.info("从磁盘缓存加载全市场列表：%s 只", len(items))
+                    return items
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("读取全市场缓存失败：%s", exc)
+
+        try:
+            rows = await self._call(
+                "stock_basic",
+                {"exchange": "", "list_status": "L", "market": ""},
+                "ts_code,symbol,name,area,industry,list_date,market",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Tushare 全市场列表拉取失败：%s", exc)
+            return []
+
+        universe: list[dict[str, Any]] = []
+        for row in rows:
+            ts_code = str(row.get("ts_code") or "")
+            code = str(row.get("symbol") or ts_code.split(".")[0])
+            if not code or len(code) != 6 or not code.isdigit():
+                continue
+            if "." in ts_code:
+                exch = ts_code.split(".")[-1]
+            elif code.startswith(("60", "68")):
+                exch = "SH"
+            elif code.startswith(("00", "30")):
+                exch = "SZ"
+            else:
+                exch = "BJ"
+            universe.append(
+                {
+                    "code": code,
+                    "ts_code": ts_code,
+                    "name": str(row.get("name") or ""),
+                    "area": str(row.get("area") or ""),
+                    "industry": str(row.get("industry") or ""),
+                    "list_date": str(row.get("list_date") or ""),
+                    "market": exch,
+                }
+            )
+        if not universe:
+            return []
+        self._universe_cache = universe
+        # 写盘缓存，供后续请求与重启复用
+        try:
+            import json
+            from datetime import datetime
+
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_text(
+                json.dumps(
+                    {
+                        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "count": len(universe),
+                        "items": universe,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("写入全市场缓存失败：%s", exc)
+        logger.info("Tushare 全市场列表加载完成：%s 只", len(universe))
+        return universe
 
     async def close(self) -> None:
         if self._client is not None:

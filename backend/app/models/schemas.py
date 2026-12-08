@@ -308,6 +308,12 @@ class WatchUpdate(BaseModel):
     score: float | None = None
 
 
+class WatchImport(BaseModel):
+    """从快照导入自选（保留 status 等状态字段）。"""
+
+    items: list[dict[str, Any]] = Field(..., max_length=10000)
+
+
 def period_label(report_date: str) -> str:
     """把报告期日期转成「2025年报 / 2026三季报」这类标签。"""
     if not report_date or len(report_date) < 10:

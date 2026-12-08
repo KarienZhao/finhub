@@ -93,6 +93,17 @@
         </div>
 
         <div class="nav__group">
+          <div class="nav__item" data-view="eligibility">
+            <span class="nav__icon">✓</span>
+            <span class="nav__text">
+              <strong>账户可购买性</strong>
+              <small>普通账户 · 板块权限</small>
+            </span>
+            <span class="badge badge--ghost">NEW</span>
+          </div>
+        </div>
+
+        <div class="nav__group">
           <div class="nav__item" data-view="watchlist">
             <span class="nav__icon">★</span>
             <span class="nav__text">
@@ -152,6 +163,7 @@
           <div class="subject__title">
             <h1 id="subjectName">—</h1>
             <span class="subject__code" id="subjectCode"></span>
+            <span class="risk-badge" id="subjectRisk" hidden title="该标的为风险警示股票，存在退市风险，请务必谨慎">⚠ 退市风险警示</span>
             <span class="tag-source" id="subjectSource"></span>
             <span class="tag-source is-demo" id="subjectCache" hidden>缓存</span>
             <span class="tag-source is-mixed" id="subjectMixed" hidden></span>
@@ -220,15 +232,21 @@
       <section class="view" id="view-stock-statements">
         <div class="eyebrow">STATEMENTS</div>
         <h2 class="title title--sm">三大报表</h2>
-        <div class="card card--tabs">
-          <div class="tabs tabs--sm" id="statementTabs">
-            <button class="tab is-active" data-statement="income">利润表</button>
-            <button class="tab" data-statement="balance">资产负债表</button>
-            <button class="tab" data-statement="cashflow">现金流量表</button>
+        <div class="card card--tabs card--tabs-grouped">
+          <div class="tab-group">
+            <span class="tab-group__label">报表</span>
+            <div class="tabs tabs--sm" id="statementTabs">
+              <button class="tab is-active" data-statement="income">利润表</button>
+              <button class="tab" data-statement="balance">资产负债表</button>
+              <button class="tab" data-statement="cashflow">现金流量表</button>
+            </div>
           </div>
-          <div class="tabs tabs--sm" id="periodTabs">
-            <button class="tab is-active" data-period="annual">仅年报</button>
-            <button class="tab" data-period="all">全部报告期</button>
+          <div class="tab-group">
+            <span class="tab-group__label">报告期</span>
+            <div class="tabs tabs--sm" id="periodTabs">
+              <button class="tab is-active" data-period="annual">仅年报</button>
+              <button class="tab" data-period="all">全部报告期</button>
+            </div>
           </div>
         </div>
         <div class="card">
@@ -417,11 +435,37 @@
         </div>
       </section>
 
+      <!-- ============ 视图：账户可购买性 ============ -->
+      <section class="view" id="view-eligibility">
+        <div class="eyebrow">ELIGIBILITY</div>
+        <h1 class="title">账户可购买性查询</h1>
+        <p class="lead">输入股票代码或名称，快速判断普通证券账户是否可以直接买入，以及需要满足的权限条件。</p>
+        <div class="card">
+          <div class="elig-form">
+            <input type="text" id="eligInput" class="input" placeholder="输入股票代码或名称，如 600519 / 宁德时代 / 688981" autocomplete="off" />
+            <button class="btn btn--primary" id="btnEligCheck">查询</button>
+          </div>
+        </div>
+        <div id="eligResult"></div>
+      </section>
+
       <!-- ============ 视图：自选库 ============ -->
       <section class="view" id="view-watchlist">
         <div class="eyebrow">WATCHLIST</div>
         <h1 class="title">自选与研判库</h1>
-        <p class="lead">分析过的标的可一键沉淀到这里，支持备注、评级与状态流转。</p>
+        <p class="lead">分析过的标的可一键沉淀到这里，支持备注、评级与状态流转，并可同步到 GitHub 版本化管理。</p>
+        <div class="card">
+          <div class="card__head">
+            <h2 class="card__title" style="margin:0">自选同步</h2>
+            <div class="card__head-actions">
+              <button class="btn btn--outline btn--sm" id="btnWatchSnapshot" title="把当前自选保存为仓库内快照文件">保存快照</button>
+              <button class="btn btn--outline btn--sm" id="btnWatchExport" title="下载自选 JSON 文件">导出 JSON</button>
+              <button class="btn btn--outline btn--sm" id="btnWatchImport" title="从 JSON 文件导入自选">导入 JSON</button>
+              <input type="file" id="watchImportFile" accept="application/json,.json" hidden />
+            </div>
+          </div>
+          <p class="hint">「保存快照」会写入仓库内 <code>data/watchlist.json</code>，随后由维护者提交并推送到 GitHub，实现跨设备同步与版本回退。token 等密钥不会写入该文件。</p>
+        </div>
         <div class="card card--results">
           <div class="results__head">
             <h2>已沉淀标的</h2>
@@ -442,6 +486,27 @@
           所有数据源以可插拔适配器接入，统一归一化为同一套模型。
           真实数据源不可用时自动降级到内置演示数据，并在界面上明确标注。
         </p>
+        <div class="card">
+          <div class="card__head">
+            <h2>全市场样本池</h2>
+            <div class="card__head-actions">
+              <span class="count" id="universeCount">加载中…</span>
+              <button class="btn btn--outline btn--sm" id="btnUniverseRefresh" title="重新拉取全市场列表">刷新</button>
+            </div>
+          </div>
+          <p class="hint" id="universeMeta">覆盖沪深主板 / 创业板 / 科创板 / 北交所全部 A 股，含小市值与新股，已剔除退市标的。</p>
+          <div class="universe-search">
+            <input type="text" id="universeQuery" class="input" placeholder="搜索代码或名称，如 301661 / 茅台 / 北交所" autocomplete="off" />
+            <select id="universeMarket" class="select select--sm">
+              <option value="">全部市场</option>
+              <option value="SH">沪市</option>
+              <option value="SZ">深市</option>
+              <option value="BJ">北交所</option>
+            </select>
+          </div>
+          <div class="table-wrap" id="universeTable"></div>
+          <div class="pager" id="universePager"></div>
+        </div>
         <div class="card">
           <h2 class="card__title">适配器状态</h2>
           <div id="sourceList"></div>

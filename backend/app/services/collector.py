@@ -18,6 +18,18 @@ from . import analyzer, store
 
 logger = logging.getLogger(__name__)
 
+# 时效敏感模块：每次查询都强制重新采集，避免财报 / 公告 / 资讯更新不及时导致误判。
+# 财务分析由这三类数据计算而来，只要它们是最新的，分析结果自然同步刷新。
+# 行情、K线、基金净值等慢变或高成本模块仍走缓存，兼顾时效与限流。
+FRESH_ON_QUERY: tuple[str, ...] = (
+    "reports",      # 年报 / 公告
+    "balance",      # 资产负债表
+    "income",       # 利润表
+    "cashflow",     # 现金流量表
+    "indicators",   # 业绩指标（财务分析依赖）
+    "news",         # 财经资讯
+)
+
 
 def create_job(asset_type: str, code: str, name: str = "") -> int:
     """创建一条 pending 状态的分析任务。"""
@@ -149,11 +161,21 @@ async def run_analyze(
 
     try:
         if bundle is not None:
+            # 时效敏感模块每次查询都重新采集：先从缓存副本中剥离这些模块，
+            # 让下面的补采流程强制重新拉最新数据。行情 / K线 / 净值等仍走缓存。
+            refreshed = [d for d in FRESH_ON_QUERY if d in datasets and getattr(bundle, d, None)]
+            if refreshed:
+                for dataset in refreshed:
+                    # indicators / balance / income / cashflow / news / reports 均为列表字段
+                    setattr(bundle, dataset, [])
+                    bundle.module_sources.pop(dataset, None)
+                logger.info("本次查询强制刷新时效模块 %s", refreshed)
+
             # 缓存可能只包含部分模块（上次某些模块拉取失败，或该模块的快照已过期）。
             # 直接返回残缺快照会让页面一直显示「暂无行情」，所以这里按模块补采。
             missing = _missing_modules(bundle, datasets)
             if missing:
-                logger.info("缓存缺少模块 %s，按模块补采", missing)
+                logger.info("需补采模块 %s（其中主动刷新：%s）", missing, refreshed)
                 extra = await registry.collect(
                     FetchContext(
                         asset_type=req.asset_type,
@@ -164,7 +186,12 @@ async def run_analyze(
                 )
                 filled = _merge_modules(bundle, extra, missing)
                 still_missing = [d for d in missing if d not in filled]
-                notes = [f"缓存缺少 {_DATASET_LABELS.get(d, d)}，已重新采集" for d in filled]
+                notes = []
+                for d in filled:
+                    label = _DATASET_LABELS.get(d, d)
+                    notes.append(
+                        f"{label} 已更新" if d in refreshed else f"缓存缺少 {label}，已重新采集"
+                    )
                 notes += [
                     f"{_DATASET_LABELS.get(d, d)} 暂不可用" for d in still_missing
                 ]

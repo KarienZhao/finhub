@@ -28,6 +28,10 @@
     policyFilter: 'all',
     verdict: null,
     verdictAsset: 'stock',
+    universe: null,
+    universeQuery: '',
+    universeMarket: '',
+    universePage: 1,
     deepView: '',
     jobPage: 1,
     jobPages: 1
@@ -655,6 +659,89 @@
       }).then(function () { toast('状态已更新'); refreshWatchlist(); })
         .catch(function (err) { toast(err.message, true); });
     });
+
+    // 账户可购买性查询
+    $('btnEligCheck').addEventListener('click', runEligibility);
+    $('eligInput').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') runEligibility();
+    });
+
+    // 自选同步：保存快照 / 导出 / 导入
+    $('btnWatchSnapshot').addEventListener('click', function () {
+      api('/api/watchlist/snapshot', { method: 'POST' }).then(function (data) {
+        toast('已保存快照（' + data.count + ' 条）到 data/watchlist.json，记得提交到 GitHub');
+      }).catch(function (err) { toast(err.message, true); });
+    });
+    $('btnWatchExport').addEventListener('click', function () {
+      api('/api/watchlist/export').then(function (data) {
+        var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'finhub_watchlist_' + (data.exported_at || '').slice(0, 10) + '.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        toast('自选 JSON 已导出');
+      }).catch(function (err) { toast(err.message, true); });
+    });
+    $('btnWatchImport').addEventListener('click', function () { $('watchImportFile').click(); });
+    $('watchImportFile').addEventListener('change', function (event) {
+      var file = event.target.files && event.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var data;
+        try { data = JSON.parse(reader.result); }
+        catch (e) { toast('JSON 格式错误', true); return; }
+        var items = data.items || (Array.isArray(data) ? data : []);
+        api('/api/watchlist/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: items })
+        }).then(function (result) {
+          toast('已导入 ' + result.imported + ' 条自选');
+          refreshWatchlist();
+        }).catch(function (err) { toast(err.message, true); });
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    });
+
+    // 全市场样本池
+    $('btnUniverseRefresh').addEventListener('click', function () { loadUniverse(true); });
+    var univInput = $('universeQuery');
+    if (univInput) {
+      var univTimer = null;
+      univInput.addEventListener('input', function () {
+        clearTimeout(univTimer);
+        univTimer = setTimeout(function () {
+          state.universeQuery = univInput.value.trim();
+          state.universePage = 1;
+          loadUniverse(false);
+        }, 300);
+      });
+    }
+    $('universeMarket').addEventListener('change', function () {
+      state.universeMarket = this.value;
+      state.universePage = 1;
+      loadUniverse(false);
+    });
+    $('universeTable').addEventListener('click', function (event) {
+      var open = event.target.closest('[data-open]');
+      if (!open) return;
+      setAssetType('stock');
+      $('searchInput').value = open.getAttribute('data-open');
+      analyze(open.getAttribute('data-open'), 'stock', false);
+      showView('stock-overview');
+    });
+    $('universePager').addEventListener('click', function (event) {
+      var btn = event.target.closest('[data-univ-page]');
+      if (!btn || btn.disabled) return;
+      state.universePage = parseInt(btn.getAttribute('data-univ-page'), 10);
+      loadUniverse(false);
+    });
   }
 
   function markActive(containerId, attr, value) {
@@ -802,7 +889,7 @@
     });
 
     if (name === 'watchlist') refreshWatchlist();
-    if (name === 'sources') renderSources();
+    if (name === 'sources') { renderSources(); if (!state.universe) loadUniverse(false); }
     if (name === 'potential' || name === 'classic' || name === 'top') {
       ensurePicks().catch(function () {});
     }
@@ -818,6 +905,9 @@
     $('subject').hidden = false;
     $('subjectName').textContent = data.name || data.code;
     $('subjectCode').textContent = (data.asset_type === 'fund' ? '基金' : '股票') + ' · ' + data.code;
+    // 风险警示标的：名称含 ST/*ST 时显著标识，提醒退市风险
+    var isRisk = data.asset_type === 'stock' && /ST|退/.test((data.name || '').toUpperCase());
+    $('subjectRisk').hidden = !isRisk;
 
     var source = $('subjectSource');
     source.textContent = data.source_name || '';
@@ -1004,14 +1094,19 @@
       return (bundle[key] || []).length > 0;
     });
     $('btnExportStatements').disabled = !hasAny;
-    var rows = bundle[state.statement] || [];
+    var allRows = bundle[state.statement] || [];
+    var rows = allRows;
     if (state.periodMode === 'annual') {
-      var annual = rows.filter(function (r) { return r.is_annual; });
+      var annual = allRows.filter(function (r) { return r.is_annual; });
+      // 新股 / 次新股可能尚无年报，回退展示全部期，并给出提示
       if (annual.length) rows = annual;
     }
-    rows = rows.slice(0, 8);
+    var limit = state.periodMode === 'all' ? 12 : 8;
+    rows = rows.slice(0, limit);
     $('statementTitle').textContent = STATEMENT_TITLES[state.statement];
-    $('statementCount').textContent = rows.length + ' 期';
+    var annualFallback = state.periodMode === 'annual' &&
+      allRows.length > 0 && rows.length > 0 && !rows[0].is_annual;
+    $('statementCount').textContent = rows.length + ' 期' + (annualFallback ? '（暂无年报，显示全部）' : '');
 
     if (!rows.length) {
       $('statementTable').innerHTML = '<div class="empty"><strong>暂无报表数据</strong>该模块在上游未返回内容。</div>';
@@ -1019,7 +1114,21 @@
     }
 
     var labels = (state.meta && state.meta.statement_labels) || {};
-    var keys = Object.keys(rows[0].items || {});
+    // 用所有期的科目并集决定表格行，避免某期新增科目在旧期数据里被忽略；
+    // 按 meta 里的科目顺序排列，保证切换「仅年报/全部报告期」时列顺序稳定一致。
+    var present = {};
+    rows.forEach(function (r) {
+      Object.keys(r.items || {}).forEach(function (k) { present[k] = true; });
+    });
+    var ordered = Object.keys(labels).filter(function (k) { return present[k]; });
+    Object.keys(present).forEach(function (k) {
+      if (ordered.indexOf(k) === -1) ordered.push(k);
+    });
+    // 过滤掉所有期都为空的科目（如上游恒为 null 的字段），避免出现整行「—」
+    var keys = ordered.filter(function (k) {
+      return rows.some(function (r) { return num(r.items[k]) != null; });
+    });
+
     var head = '<thead><tr><th>科目</th>' + rows.map(function (r) {
       return '<th>' + esc(r.period_label || r.report_date) + '</th>';
     }).join('') + '</tr></thead>';
@@ -1027,8 +1136,9 @@
     var body = keys.map(function (key) {
       var cells = rows.map(function (r) {
         var value = r.items[key];
-        var isRatio = /RATIO$/.test(key);
-        return '<td>' + (isRatio ? fmtNum(value) : fmtMoney(value)) + '</td>';
+        var isRatio = /RATIO$/.test(key) || /%/.test(labels[key] || '');
+        var text = isRatio ? fmtNum(value) : fmtMoney(value);
+        return '<td>' + (num(value) == null ? '<span class="cell-empty">—</span>' : esc(text)) + '</td>';
       }).join('');
       return '<tr><td class="is-key">' + esc(labels[key] || key) + '</td>' + cells + '</tr>';
     }).join('');
@@ -1443,6 +1553,107 @@
           '</div></div>';
       }).join('');
     }).catch(function (err) { toast(err.message, true); });
+  }
+
+  // ---------------------------------------------------------------- 账户可购买性
+
+  // ---------------------------------------------------------------- 全市场样本池
+
+  function loadUniverse(force) {
+    var qs = '?limit=20&page=' + state.universePage;
+    if (state.universeQuery) qs += '&q=' + encodeURIComponent(state.universeQuery);
+    if (state.universeMarket) qs += '&market=' + encodeURIComponent(state.universeMarket);
+    if (force) qs += '&refresh=true';
+    $('universeCount').textContent = '加载中…';
+    api('/api/universe' + qs).then(function (data) {
+      state.universe = data;
+      renderUniverse();
+    }).catch(function (err) {
+      $('universeCount').textContent = '加载失败';
+      $('universeTable').innerHTML = '<div class="empty">' + esc(err.message) + '</div>';
+    });
+  }
+
+  function renderUniverse() {
+    var d = state.universe;
+    if (!d) return;
+    var bm = d.by_market || {};
+    $('universeCount').textContent = '样本 ' + (d.total || 0) + ' 只';
+    $('universeMeta').innerHTML =
+      '来源：' + esc(d.source || '—') +
+      ' · 沪 ' + (bm.SH || 0) + ' / 深 ' + (bm.SZ || 0) + ' / 北 ' + (bm.BJ || 0) +
+      (d.risk_count ? ' · <strong class="text-danger">风险警示 ' + d.risk_count + ' 只（已特殊标识）</strong>' : '') +
+      ' · 已剔除退市标的';
+
+    var items = d.items || [];
+    if (!items.length) {
+      $('universeTable').innerHTML = '<div class="empty">没有匹配的标的，换个关键词试试。</div>';
+      return;
+    }
+    var head = '<thead><tr><th>代码</th><th>名称</th><th>市场</th><th>板块</th><th>风险</th><th>操作</th></tr></thead>';
+    var body = items.map(function (x) {
+      var risk = x.risk === 'high';
+      var riskCell = risk
+        ? '<span class="risk-badge" title="' + esc(x.risk_note || '风险警示标的') + '">⚠ 高风险</span>'
+        : '<span class="risk-normal">正常</span>';
+      var rowCls = risk ? ' class="row-risk"' : '';
+      return '<tr' + rowCls + '>' +
+        '<td>' + esc(x.code) + '</td>' +
+        '<td><strong>' + esc(x.name) + '</strong></td>' +
+        '<td>' + esc(x.market) + '</td>' +
+        '<td>' + esc(x.security_type || '—') + '</td>' +
+        '<td>' + riskCell + '</td>' +
+        '<td><button class="btn btn--outline btn--sm" data-open="' + esc(x.code) + '">分析</button></td>' +
+        '</tr>';
+    }).join('');
+    $('universeTable').innerHTML = '<table class="table">' + head + '<tbody>' + body + '</tbody></table>';
+
+    // 分页控件
+    var cur = d.page || 1;
+    var pages = d.pages || 1;
+    $('universePager').innerHTML =
+      '<span class="pager__info">第 ' + cur + ' / ' + pages + ' 页，共 ' + (d.filtered || 0) + ' 条</span>' +
+      '<button class="pager__btn" data-univ-page="1"' + (cur === 1 ? ' disabled' : '') + '>首页</button>' +
+      '<button class="pager__btn" data-univ-page="' + Math.max(1, cur - 1) + '"' + (cur === 1 ? ' disabled' : '') + '>上一页</button>' +
+      '<button class="pager__btn" data-univ-page="' + Math.min(pages, cur + 1) + '"' + (cur === pages ? ' disabled' : '') + '>下一页</button>' +
+      '<button class="pager__btn" data-univ-page="' + pages + '"' + (cur === pages ? ' disabled' : '') + '>尾页</button>';
+  }
+
+  function runEligibility() {
+    var input = ($('eligInput').value || '').trim();
+    if (!input) { toast('请输入股票代码或名称', true); return; }
+    var box = $('eligResult');
+    box.innerHTML = '<div class="card"><div class="skeleton"></div><p class="hint">正在判断…</p></div>';
+    // 代码或名称统一交给后端解析（后端对名称做检索、对代码直接判断）
+    api('/api/eligibility?code=' + encodeURIComponent(input)).then(function (d) {
+      renderEligibility(d);
+    }).catch(function (err) {
+      box.innerHTML = '<div class="card"><div class="empty"><strong>查询失败</strong>' + esc(err.message) + '</div></div>';
+    });
+  }
+
+  function renderEligibility(d) {
+    var ok = d.can_buy;
+    var verdictClass = ok ? 'elig-ok' : 'elig-cond';
+    var html = '<div class="card elig-card ' + verdictClass + '">' +
+      '<div class="elig-head">' +
+      '<div><div class="elig-verdict">' + (ok ? '✓ ' : '⚠ ') + esc(d.verdict) + '</div>' +
+      '<h2 class="elig-title">' + esc(d.name || d.code) + ' <span class="subject__code">' + esc(d.code) + '</span></h2>' +
+      '<div class="elig-tags"><span class="tag-category">' + esc(d.board) + '</span><span class="tag-source">' + esc(d.exchange) + '</span>' +
+      (d.risk_flags || []).map(function (f) { return '<span class="tag-source is-demo">' + esc(f) + '</span>'; }).join('') +
+      '</div></div></div>' +
+      '<p class="elig-summary">' + esc(d.summary) + '</p>';
+
+    if (d.conditions && d.conditions.length) {
+      html += '<div class="elig-section"><h3>买入条件 / 权限要求</h3><ul>' +
+        d.conditions.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul></div>';
+    }
+    if (d.cautions && d.cautions.length) {
+      html += '<div class="elig-section elig-caution"><h3>风险提示</h3><ul>' +
+        d.cautions.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul></div>';
+    }
+    html += '<p class="hint">' + esc(d.disclaimer) + '</p></div>';
+    $('eligResult').innerHTML = html;
   }
 
 

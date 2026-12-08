@@ -393,6 +393,19 @@ button, input, select { font-family: inherit; }
 .tabs--sm .tab { height: 32px; padding: 0 14px; font-size: 13px; }
 .tabs--sm .tab.is-active { background: #eef4ff; border-color: #cfe0ff; color: var(--primary); }
 
+/* 报表卡片的分组 tab：报表类型 / 报告期，各有独立标签，避免两组按钮视觉混排 */
+.card--tabs-grouped { gap: 20px 28px; }
+.tab-group { display: flex; align-items: center; gap: 10px; }
+.tab-group__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding-right: 10px;
+  border-right: 1px solid var(--border);
+}
+.cell-empty { color: var(--text-muted); }
+
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip {
   height: 30px;
@@ -1045,3 +1058,33 @@ button, input, select { font-family: inherit; }
   color: var(--text);
 }
 .pager__input:focus { outline: none; border-color: var(--primary); }
+
+/* 账户可购买性 */
+.elig-form { display: flex; gap: 10px; flex-wrap: wrap; }
+.elig-form .input { flex: 1; min-width: 220px; }
+.elig-card { border-left: 4px solid var(--up); }
+.elig-card.elig-cond { border-left-color: #e6a23c; }
+.elig-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.elig-verdict { font-size: 15px; font-weight: 700; color: var(--up); margin-bottom: 6px; }
+.elig-cond .elig-verdict { color: #e6a23c; }
+.elig-title { margin: 0 0 8px; font-size: 20px; }
+.elig-tags { display: flex; gap: 8px; flex-wrap: wrap; }
+.elig-summary { margin: 16px 0; padding: 12px 14px; background: #f7f8fa; border-radius: var(--radius-sm); line-height: 1.6; }
+.elig-section { margin-top: 16px; }
+.elig-section h3 { margin: 0 0 8px; font-size: 14px; font-weight: 700; }
+.elig-section ul { margin: 0; padding-left: 20px; line-height: 1.9; font-size: 13.5px; color: var(--text-secondary); }
+.elig-caution { padding: 12px 14px; background: #fff8e6; border-radius: var(--radius-sm); }
+.elig-caution h3 { color: #b7791f; }
+
+/* 全市场样本池 */
+.universe-search { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.universe-search .input { flex: 1; min-width: 220px; }
+.text-danger { color: #d93025; }
+.risk-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 10px;
+  background: #fde8e8; color: #c5221f; font-size: 12px; font-weight: 700;
+  border: 1px solid #f5c6c6;
+}
+.risk-normal { color: var(--text-muted); font-size: 12px; }
+.row-risk { background: #fff7f6; }
+.row-risk td { border-color: #f5d5d2; }

@@ -13,6 +13,14 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parents[3]
 BACKEND_DIR = BASE_DIR / "backend"
 FRONTEND_DIR = BASE_DIR / "frontend"
+# 自动加载仓库根目录的 .env（已被 .gitignore 忽略，适合放 Tushare token 等密钥）。
+# 兼容未安装 python-dotenv 的环境：缺失时退化为纯环境变量读取，不影响启动。
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(BASE_DIR / ".env", override=False)
+except ImportError:  # pragma: no cover - 依赖可选
+    pass
 DATA_DIR = Path(os.getenv("FINHUB_DATA_DIR", str(BACKEND_DIR / "data")))
 
 
