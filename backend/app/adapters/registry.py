@@ -248,8 +248,17 @@ _DATASET_LABELS: dict[str, str] = {
 
 
 def _module_filled(bundle: DatasetBundle, dataset: str) -> bool:
-    """判断某个模块是否已有数据。"""
-    return bool(getattr(bundle, dataset, None))
+    """判断某个模块是否已有数据。
+
+    标量模块除存在性外还检查内容完整性：一个字段大面积为空的基金概况
+    和没有拉到数据几乎等价，应继续尝试补齐，而不是原样透传给前端。
+    """
+    value = getattr(bundle, dataset, None)
+    if not value:
+        return False
+    if dataset == "fund_profile":
+        return value.has_core
+    return True
 
 
 def _merge(
@@ -260,6 +269,8 @@ def _merge(
     for dataset in datasets:
         value = getattr(extra, dataset, None)
         if not value:
+            continue
+        if dataset == "fund_profile" and not value.has_core:
             continue
         setattr(bundle, dataset, value)
         filled.append(dataset)

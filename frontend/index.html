@@ -197,6 +197,7 @@
         <div class="eyebrow">OVERVIEW</div>
         <h2 class="title title--sm">概览与行情</h2>
         <div class="metric-grid" id="quoteMetrics"></div>
+        <div id="quoteGlossary"></div>
         <div class="card">
           <div class="card__head">
             <h2>日线走势（前复权）</h2>
@@ -211,6 +212,7 @@
         <div class="card">
           <h2 class="card__title">关键财务快照</h2>
           <div class="metric-grid metric-grid--dense" id="snapshotMetrics"></div>
+          <div id="snapshotGlossary"></div>
         </div>
       </section>
 
@@ -254,10 +256,12 @@
               <div class="chart chart--radar" id="radarChart"></div>
               <div class="score-list" id="scoreList"></div>
             </div>
+            <div id="scoreGlossary"></div>
           </div>
           <div class="card">
             <h2 class="card__title">杜邦分析</h2>
             <div id="dupontBox"></div>
+            <div id="dupontGlossary"></div>
           </div>
         </div>
         <div class="card">
@@ -271,10 +275,17 @@
             </div>
           </div>
           <div class="chart" id="trendChart"></div>
+          <div id="trendGlossary"></div>
         </div>
         <div class="card">
-          <h2 class="card__title">比率明细</h2>
+          <div class="card__head">
+            <div class="card__head-actions"><h2>比率明细</h2></div>
+            <div class="card__head-actions">
+              <button class="btn btn--outline btn--sm" id="btnExportRatios" disabled title="导出多期财务比率明细（含指标说明）">下载 Excel</button>
+            </div>
+          </div>
           <div class="table-wrap" id="ratioTable"></div>
+          <div id="ratioGlossary"></div>
         </div>
       </section>
 
@@ -338,6 +349,7 @@
         <div class="card">
           <h2 class="card__title">阶段收益</h2>
           <div class="metric-grid metric-grid--dense" id="fundStage"></div>
+          <div id="fundStageGlossary"></div>
         </div>
       </section>
 
@@ -346,6 +358,7 @@
         <div class="eyebrow">NAV &amp; PERFORMANCE</div>
         <h2 class="title title--sm">净值与业绩</h2>
         <div class="metric-grid" id="fundMetrics"></div>
+        <div id="fundNavGlossary"></div>
         <div class="card">
           <div class="card__head">
             <h2>累计净值走势</h2>

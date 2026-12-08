@@ -57,6 +57,119 @@
     { key: 'expense_ratio', label: '三费占比', type: 'pct' }
   ];
 
+  // 指标名词解释：分模块组织，同时用于指标卡的悬浮提示与卡片底部的折叠面板
+  var GLOSSARY = {
+    quote: [
+      { term: '最新价', meaning: '最近一笔成交的价格，盘中实时更新（A 股行情约 3 秒一跳）。' },
+      { term: '涨跌幅', meaning: '相对昨日收盘价的涨跌百分比；A股主板限制 ±10%，创业板/科创板 ±20%。' },
+      { term: '振幅', meaning: '（当日最高-最低）/ 昨收，衡量日内波动剧烈程度。' },
+      { term: '市盈率 TTM', meaning: '总市值 / 最近 12 个月归母净利润，衡量估值水平：大致代表“按当前盈利多少年回本”。同行业内越低越“便宜”，亏损时为负。' },
+      { term: '市净率', meaning: '总市值 / 净资产（每股市价 / 每股净资产），重资产行业常用估值锚，破净（<1）说明市场认为资产在减值。' },
+      { term: '总市值', meaning: '全部股本 × 现价，代表整个公司的市场定价。' },
+      { term: '流通市值', meaning: '可自由交易股份 × 现价；限售股解禁会增大流通盘。' },
+      { term: '成交额', meaning: '当日累计成交金额，反映交投活跃度。' },
+      { term: '换手率', meaning: '成交量 / 流通股本，短线活跃度指标；异常放大常伴随消息或情绪波动。' },
+      { term: '今开 / 昨收', meaning: '今日开盘集合竞价价格 / 昨日收盘价，跳空高开或低开反映隔夜预期变化。' },
+      { term: '前复权', meaning: 'K 线把历史分红除权的影响折算进价格，使走势可直接比较，不影响涨跌幅计算。' }
+    ],
+    snapshot: [
+      { term: '营业总收入', meaning: '报告期内经营活动取得的全部收入，观察规模与成长性的第一指标。' },
+      { term: '归母净利润', meaning: '扣除全部成本税费后归属母公司股东的利润，直接衡量为股东赚到多少钱。' },
+      { term: 'ROE', meaning: '净利润 / 加权平均净资产，股东每 1 元投入一年能赚多少；长期 >15% 通常代表优质生意。' },
+      { term: '毛利率', meaning: '（营业收入-营业成本）/ 收入，扣除直接成本后的利润空间，体现产品定价权与竞争壁垒。' },
+      { term: '净利率', meaning: '净利润 / 营业收入，每 1 元收入最终转化为多少利润。' },
+      { term: '三费占比', meaning: '（销售+管理+财务费用）/ 营业收入，衡量费用管控能力，越低经营越“省”。' },
+      { term: '资产负债率', meaning: '总负债 / 总资产，40%-60% 较常见；高于 70% 偿债压力偏大（银行等金融类除外）。' },
+      { term: '流动比率', meaning: '流动资产 / 流动负债，衡量短期偿债能力，2 左右较健康。' },
+      { term: '净现比', meaning: '经营现金流 / 净利润，接近或大于 1 说明利润有真金白银支撑，长期偏低需警惕。' },
+      { term: '经营现金流', meaning: '经营活动实际收付的现金净额，用来验证利润的“含金量”。' },
+      { term: '每股收益（EPS）', meaning: '归母净利润 / 总股本，每股赚多少钱，是估值计算的基础。' },
+      { term: '每股净资产（BPS）', meaning: '净资产 / 总股本，市净率 = 股价 / BPS。' },
+      { term: '综合评分', meaning: '对盈利、成长、偿债、营运、现金流五个维度的规则化加权评分（0-100），非投资建议。' }
+    ],
+    score: [
+      { term: '五维评分', meaning: '把财务表现拆成五个维度打分：盈利、成长、偿债、营运、现金流，雷达图一眼看出强弱分布。' },
+      { term: '盈利能力', meaning: '净利率、ROE、毛利率等，衡量“赚钱效率”。' },
+      { term: '成长能力', meaning: '营收 / 净利同比增速，衡量“扩张速度”。' },
+      { term: '偿债能力', meaning: '资产负债率、流动比率等，衡量“抗风险能力”。' },
+      { term: '营运效率', meaning: '总资产周转率、存货 / 应收周转天数等，衡量“资产转得快不快”。' },
+      { term: '现金流质量', meaning: '净现比、收现比等，衡量“利润是不是真金白银”。' },
+      { term: '评级', meaning: '按综合评分映射的 A/B/C/D 档，仅描述财务强弱，不构成买卖建议。' }
+    ],
+    dupont: [
+      { term: '杜邦分析', meaning: '把 ROE 拆成三个因子的框架：ROE = 销售净利率 × 总资产周转率 × 权益乘数。' },
+      { term: '销售净利率', meaning: '“赚得多不多”：每 1 元收入留下多少利润。' },
+      { term: '总资产周转率', meaning: '“转得快不快”：同样的资产做了多少生意，高周转是零售、制造类公司的典型模式。' },
+      { term: '权益乘数', meaning: '“杠杆高不高”：总资产 / 股东权益，杠杆放大 ROE 也放大风险。' },
+      { term: '推算 ROE', meaning: '三个因子相乘还原的 ROE；与报表披露的加权 ROE 有口径差异，趋势对比更有意义。' }
+    ],
+    trend: [
+      { term: '营业总收入 / 归母净利润', meaning: '规模与利润的搭配看质量：增收不增利可能在打价格战，增利不增收可能在收缩换利润。' },
+      { term: '毛利率 / 净利率', meaning: '两条线同向说明成本费用稳定；毛利率稳而净利率降，多半是费用或税负上升。' },
+      { term: 'ROE / ROA', meaning: 'ROE 含杠杆成分，ROA 剔除杠杆；两者差距大说明回报依赖负债。' },
+      { term: '经营现金流 / 自由现金流', meaning: '经营现金流持续低于净利润要排查应收账款；自由现金流是分红与再投资的真实弹药。' }
+    ],
+    ratio: RATIO_ROWS.map(function (row) {
+      var map = {
+        '营业总收入': '报告期内经营活动取得的全部收入，观察规模与成长性的第一指标。',
+        '归母净利润': '扣除全部成本税费后归属母公司股东的利润，直接衡量为股东赚到多少钱。',
+        '扣非归母净利润': '剔除一次性损益（出售资产、政府补助等）后的净利润，反映主业真实盈利。',
+        '销售毛利率': '（营业收入-营业成本）/营业收入，每 1 元收入扣除直接成本后的利润空间。',
+        '销售净利率': '净利润/营业收入，每 1 元收入最终转化为多少利润。',
+        'ROE（加权）': '净利润/加权平均净资产，股东每 1 元投入一年能赚多少，衡量长期回报的核心指标。',
+        '总资产收益率': '净利润/平均总资产，衡量全部资产的赚钱效率，剔除杠杆影响。',
+        '营收同比': '营业收入较上年同期的增速，判断成长快慢；持续两位数增长通常代表扩张期。',
+        '净利同比': '净利润较上年同期的增速，与营收同比对比可看出规模是否带来利润。',
+        '资产负债率': '总负债/总资产，40%-60% 较常见；高于 70% 偿债压力偏大（金融类除外）。',
+        '流动比率': '流动资产/流动负债，衡量短期偿债能力，2 左右通常较健康。',
+        '总资产周转率': '营业收入/平均总资产，同样的资产做了多少生意，越高运营效率越高。',
+        '权益乘数': '总资产/股东权益，财务杠杆的度量，越大杠杆越高、ROE 被放大但风险也放大。',
+        '经营现金流净额': '经营活动实际收付的现金净额，用来验证利润的“含金量”。',
+        '自由现金流': '经营现金流净额-资本开支，企业还完投资后可自由支配的现金。',
+        '净现比': '经营现金流/净利润，接近或大于 1 说明利润有真金白银支撑。',
+        '收现比': '销售商品收到的现金/营业收入，大于 1 说明回款良好、收入质量高。',
+        '存货周转天数': '存货变现平均需要的天数，越短存货管理与销售能力越好。',
+        '应收周转天数': '收回应收账款平均需要的天数，越短回款越快，越长越可能积压坏账。',
+        '三费占比': '（销售+管理+财务费用）/营业收入，衡量费用管控能力。'
+      };
+      return { term: row.label, meaning: map[row.label] || '' };
+    }),
+    fundStage: [
+      { term: '阶段收益', meaning: '各时间区间内单位净值的变化率（含分红再投资的口径以累计净值为准），衡量短中期业绩。' },
+      { term: '近1月/3月/6月', meaning: '近 30/90/180 个自然日的净值增长率，观察短期表现与市场风格适配度。' },
+      { term: '近1年/2年/3年', meaning: '中长区间净值增长率，时间越长越能过滤运气成分；3 年为空通常是基金历史不足或数据未覆盖。' }
+    ],
+    fundNav: [
+      { term: '区间收益', meaning: '图表当前区间首尾累计净值的变化率，跟随区间切换按钮联动。' },
+      { term: '年化收益', meaning: '把区间总收益折算成一年的复合收益率，便于跨区间、跨基金比较。' },
+      { term: '年化波动', meaning: '日收益率标准差 × √250，数值越大净值起伏越大；偏股基金常见 15%-25%。' },
+      { term: '最大回撤', meaning: '历史净值从高点跌到低点的最大幅度，衡量“最痛时刻”，风险承受力的直接参照。' },
+      { term: '夏普比率', meaning: '（年化收益-无风险利率）/ 年化波动，每承担 1 份波动换来多少超额回报，>1 通常不错。' },
+      { term: '卡玛比率', meaning: '年化收益 / 最大回撤，每承受 1 份回撤换来多少收益，回撤敏感型投资者更应关注。' },
+      { term: '持仓集中度', meaning: '前十大重仓股占净值比例，越高越“押注”风格越锐利、分散度越低。' },
+      { term: '综合评分', meaning: '对收益、风险、回撤、集中度的规则化评分（0-100），非投资建议。' }
+    ]
+  };
+
+  // 指标卡悬浮提示：label 命中即自动加 title
+  var METRIC_HINTS = {};
+  Object.keys(GLOSSARY).forEach(function (group) {
+    GLOSSARY[group].forEach(function (entry) {
+      if (!(entry.term in METRIC_HINTS) && entry.meaning) {
+        METRIC_HINTS[entry.term] = entry.meaning;
+      }
+    });
+  });
+  // 常用的卡片标题别名
+  var METRIC_ALIAS = {
+    '市盈率 TTM': '市盈率 TTM', '市净率': '市净率', '总市值': '总市值', '成交额': '成交额',
+    '净现比': '净现比', 'ROE': 'ROE', '毛利率': '毛利率', '资产负债率': '资产负债率',
+    '每股收益': '每股收益（EPS）', '每股净资产': '每股净资产（BPS）', '综合评分': '综合评分',
+    '经营现金流': '经营现金流', '换手率': '换手率', '涨跌幅': '涨跌幅', '最新价': '最新价',
+    '年化收益': '年化收益', '年化波动': '年化波动', '夏普比率': '夏普比率',
+    '持仓集中度': '持仓集中度', '区间收益': '区间收益'
+  };
+
   var QUICK = [
     { asset: 'stock', code: '600519', name: '贵州茅台' },
     { asset: 'stock', code: '000858', name: '五粮液' },
@@ -468,6 +581,7 @@
       renderStatements();
     });
     $('btnExportStatements').addEventListener('click', exportStatementsExcel);
+    $('btnExportRatios').addEventListener('click', exportRatiosExcel);
     $('reportTabs').addEventListener('click', function (event) {
       var tab = event.target.closest('[data-category]');
       if (!tab) return;
@@ -764,21 +878,44 @@
       renderReports();
       renderNews();
       renderConclusion();
+      renderGlossaryPanel('quoteGlossary', GLOSSARY.quote);
+      renderGlossaryPanel('snapshotGlossary', GLOSSARY.snapshot);
+      renderGlossaryPanel('scoreGlossary', GLOSSARY.score);
+      renderGlossaryPanel('dupontGlossary', GLOSSARY.dupont);
+      renderGlossaryPanel('trendGlossary', GLOSSARY.trend);
+      renderGlossaryPanel('ratioGlossary', GLOSSARY.ratio);
     } else {
       renderFundProfile();
       renderFundNav();
       renderFundHoldings();
       renderFundNews();
       renderFundConclusion();
+      renderGlossaryPanel('fundStageGlossary', GLOSSARY.fundStage);
+      renderGlossaryPanel('fundNavGlossary', GLOSSARY.fundNav);
     }
   }
 
   // ---------------------------------------------------------------- 个股：概览
 
   function metricCard(label, value, sub, cls) {
-    return '<div class="metric ' + (cls || '') + '"><div class="metric__label">' + esc(label) + '</div>' +
+    var hint = METRIC_HINTS[label] || METRIC_HINTS[METRIC_ALIAS[label] || ''];
+    return '<div class="metric ' + (cls || '') + '"' + (hint ? ' title="' + esc(hint) + '"' : '') + '>' +
+      '<div class="metric__label">' + esc(label) + (hint ? ' <span class="metric__q" aria-hidden="true">?</span>' : '') + '</div>' +
       '<div class="metric__value">' + esc(value) + '</div>' +
       (sub ? '<div class="metric__sub">' + esc(sub) + '</div>' : '') + '</div>';
+  }
+
+  // 模块底部的指标说明折叠面板：默认收起，点击展开
+  function renderGlossaryPanel(id, entries) {
+    var el = $(id);
+    if (!el) return;
+    if (!entries || !entries.length) { el.innerHTML = ''; return; }
+    el.innerHTML = '<details class="glossary"><summary>📖 指标说明（' + entries.length +
+      ' 项 · 点击展开 / 收起）</summary><dl>' +
+      entries.map(function (e) {
+        if (!e.meaning) return '';
+        return '<div class="glossary__row"><dt>' + esc(e.term) + '</dt><dd>' + esc(e.meaning) + '</dd></div>';
+      }).join('') + '</dl></details>';
   }
 
   // 模块缺失时的空状态：说明原因并提供「重新采集」按钮，避免只显示一个「暂无」
@@ -904,6 +1041,8 @@
   function renderAnalysis() {
     var a = state.data.analysis;
     var dims = a.scores.dimensions || {};
+    var scoreHints = {};
+    GLOSSARY.score.forEach(function (e) { scoreHints[e.term] = e.meaning; });
     var items = Object.keys(dims).map(function (key) {
       return { label: dims[key].label, value: dims[key].score };
     });
@@ -912,25 +1051,33 @@
     var list = Object.keys(dims).map(function (key) {
       var d = dims[key];
       var score = d.score == null ? 0 : d.score;
-      return '<div class="score-row"><div class="score-row__head"><span>' + esc(d.label) + '</span>' +
+      var hint = scoreHints[d.label] || '';
+      return '<div class="score-row"><div class="score-row__head"><span' + (hint ? ' title="' + esc(hint) + '" class="is-hinted"' : '') + '>' + esc(d.label) + '</span>' +
         '<b>' + (d.score == null ? '—' : d.score.toFixed(1)) + '</b></div>' +
         '<div class="score-bar"><i style="width:' + score + '%"></i></div></div>';
     }).join('');
     var total = a.scores.total;
+    var totalHint = scoreHints['综合评分'] || '';
     $('scoreList').innerHTML =
-      '<div class="total-score"><span class="total-score__num">' + (total == null ? '—' : total.toFixed(1)) + '</span>' +
-      '<span class="total-score__rating">' + esc(a.scores.rating + ' · ' + a.scores.rating_label) + '</span></div>' + list;
+      '<div class="total-score"><span class="total-score__num"' + (totalHint ? ' title="' + esc(totalHint) + '"' : '') + '>' + (total == null ? '—' : total.toFixed(1)) + '</span>' +
+      '<span class="total-score__rating"' + (totalHint ? ' title="' + esc(totalHint) + '"' : '') + '>' + esc(a.scores.rating + ' · ' + a.scores.rating_label) + '</span></div>' + list;
 
     var d = a.dupont;
+    var dupontHints = {};
+    GLOSSARY.dupont.forEach(function (e) { dupontHints[e.term] = e.meaning; });
+    function dupontNode(value, label) {
+      var hint = dupontHints[label] || '';
+      return '<div class="dupont__node"' + (hint ? ' title="' + esc(hint) + '"' : '') + '><b>' + value + '</b><small>' + esc(label) + '</small></div>';
+    }
     $('dupontBox').innerHTML =
       '<div class="dupont">' +
-      '<div class="dupont__node"><b>' + fmtPct(d.net_margin) + '</b><small>销售净利率</small></div>' +
+      dupontNode(fmtPct(d.net_margin), '销售净利率') +
       '<span class="dupont__op">×</span>' +
-      '<div class="dupont__node"><b>' + fmtNum(d.asset_turnover) + '</b><small>总资产周转率</small></div>' +
+      dupontNode(fmtNum(d.asset_turnover), '总资产周转率') +
       '<span class="dupont__op">×</span>' +
-      '<div class="dupont__node"><b>' + fmtNum(d.equity_multiplier) + '</b><small>权益乘数</small></div>' +
+      dupontNode(fmtNum(d.equity_multiplier), '权益乘数') +
       '<span class="dupont__op">=</span>' +
-      '<div class="dupont__node"><b>' + fmtPct(d.implied_roe) + '</b><small>推算 ROE</small></div>' +
+      dupontNode(fmtPct(d.implied_roe), '推算 ROE') +
       '</div>' +
       '<p class="dupont__note">' + esc(d.formula) + '；报表披露的加权 ROE 为 ' + fmtPct(d.reported_roe) +
       '，两者差异来自加权口径与平均资产口径的不同。</p>';
@@ -951,8 +1098,34 @@
     Charts.dual($('trendChart'), Object.assign({ labels: labels }, config));
   }
 
+  function exportRatiosExcel() {
+    if (!state.data || state.data.asset_type !== 'stock') {
+      toast('请先分析一只股票，再导出比率明细', true);
+      return;
+    }
+    var code = state.data.code || '';
+    var name = state.data.canonical_name || state.data.name || '';
+    var filename = (name ? name + '_' : '') + code + '_财务比率明细.xlsx';
+    var url = '/api/analysis/export?code=' + encodeURIComponent(code) + '&asset_type=stock';
+    var button = $('btnExportRatios');
+    var original = button.textContent;
+    button.disabled = true;
+    button.textContent = '正在生成...';
+    downloadBlob(url, {}, filename).then(function () {
+      toast('财务比率明细 Excel 已下载');
+    }).catch(function (err) {
+      toast('导出失败：' + err.message, true);
+    }).then(function () {
+      button.textContent = original;
+      button.disabled = !(state.data && (state.data.analysis || {}).series || []).length;
+    });
+  }
+
   function renderRatioTable() {
     var series = (state.data.analysis.series || []).slice(0, 8);
+    var hints = {};
+    GLOSSARY.ratio.forEach(function (e) { hints[e.term] = e.meaning; });
+    $('btnExportRatios').disabled = !series.length;
     if (!series.length) {
       $('ratioTable').innerHTML = '<div class="empty">暂无比率数据</div>';
       return;
@@ -965,7 +1138,8 @@
         var text = fmtValue(r[row.key], row.type);
         return '<td>' + (row.colored ? colored(r[row.key], text) : esc(text)) + '</td>';
       }).join('');
-      return '<tr><td class="is-key">' + esc(row.label) + '</td>' + cells + '</tr>';
+      var hint = hints[row.label] || '';
+      return '<tr><td class="is-key"' + (hint ? ' title="' + esc(hint) + '"' : '') + '>' + esc(row.label) + '</td>' + cells + '</tr>';
     }).join('');
     $('ratioTable').innerHTML = '<table class="table">' + head + '<tbody>' + body + '</tbody></table>';
   }

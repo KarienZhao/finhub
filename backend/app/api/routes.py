@@ -432,3 +432,87 @@ async def export_statements(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
     )
+
+
+# ---------------------------------------------------------------------- 比率明细 Excel
+
+
+@router.get("/analysis/export")
+async def export_analysis(
+    code: str = Query(..., min_length=1, max_length=40),
+    asset_type: AssetType = "stock",
+) -> Any:
+    """导出财务分析的多期比率明细 Excel（含每个指标的含义说明）。"""
+    if asset_type != "stock":
+        raise HTTPException(status_code=400, detail="比率明细目前仅支持股票。")
+
+    resolved = await resolver.resolve(code.strip(), asset_type)
+    if resolved is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"未找到与「{code}」匹配的股票，请确认名称或改用 6 位代码。",
+        )
+
+    wanted = ("balance", "income", "cashflow", "indicators")
+    bundle, _ = store.load_bundle(asset_type, resolved.code, ttl=7 * 24 * 3600)
+    missing = [module for module in wanted if not (bundle and getattr(bundle, module))]
+    if missing:
+        try:
+            extra = await registry.collect(
+                FetchContext(
+                    asset_type=asset_type,
+                    code=resolved.code,
+                    periods=settings.MAX_PERIODS,
+                    datasets=tuple(missing),
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("比率导出补采失败：%s", exc)
+            extra = None
+        if extra is not None:
+            if bundle is None:
+                bundle = extra
+            else:
+                for module in missing:
+                    setattr(bundle, module, getattr(extra, module, []))
+                if not bundle.name and extra.name:
+                    bundle.name = extra.name
+            if any(getattr(bundle, module) for module in wanted):
+                store.save_bundle(bundle)
+
+    if bundle is None or not any(getattr(bundle, module) for module in wanted):
+        raise HTTPException(status_code=404, detail="暂无财务分析数据，请先分析该标的或稍后重试。")
+    if statement_export.is_demo(bundle):
+        raise HTTPException(
+            status_code=404,
+            detail="该标的没有可用的真实财务数据（当前为演示数据），无法导出。",
+        )
+
+    from ..services import analyzer
+
+    try:
+        analysis = analyzer.analyze_stock(bundle)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("财务分析计算失败")
+        raise HTTPException(status_code=502, detail=f"财务分析计算失败：{exc}") from exc
+    series = analysis.get("series") or []
+    if not series:
+        raise HTTPException(status_code=404, detail="暂无可导出的比率明细。")
+
+    display = resolved.name or bundle.name or resolved.code
+    if display != resolved.code:
+        display = f"{display}（{resolved.code}）"
+    try:
+        payload = statement_export.build_ratio_workbook(
+            series, display, bundle.source_name
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("比率明细 Excel 生成失败")
+        raise HTTPException(status_code=502, detail=f"Excel 生成失败：{exc}") from exc
+
+    filename = quote(statement_export.ratio_export_filename(resolved.name, resolved.code))
+    return StreamingResponse(
+        io.BytesIO(payload),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )

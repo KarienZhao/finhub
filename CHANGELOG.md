@@ -5,6 +5,33 @@
 
 ---
 
+## v0.4.0 · 2026-12-08 · 指标名词解释、比率明细导出与基金概况修复
+
+提交：以 Git 标签 `v0.4.0` 为准（`git rev-parse v0.4.0` 可查看完整提交号）
+
+**改动文件**
+- `frontend/js/app.js`、`frontend/index.html`、`frontend/css/app.css`
+- `backend/app/services/statement_export.py`、`backend/app/api/routes.py`
+- `backend/app/models/schemas.py`、`backend/app/services/collector.py`
+- `backend/app/adapters/registry.py`、`backend/app/adapters/eastmoney.py`
+- `README.md`
+
+**变更**
+- 指标名词解释：概览与行情、关键财务快照、五维评分、杜邦分析、核心指标趋势、
+  比率明细、基金阶段收益与净值业绩，每个模块卡片底部新增可折叠「指标说明」
+  面板（默认收起）；指标卡、比率明细行、杜邦因子、评分维度均带悬浮提示，
+  鼠标悬停即可查看含义，指标卡右上角出现「?」角标。
+- 比率明细 Excel 导出：`GET /api/analysis/export` 把多期财务比率导出为 xlsx，
+  每个指标带「说明」列（与页面名词解释同源），附数据说明页；前端比率明细
+  卡片新增「下载 Excel」按钮。
+- 基金概况修复：此前页面解析部分失败时会把「字段大面积为空」的概况存进缓存，
+  之后一直命中残缺缓存导致成立规模 / 净资产规模 / 份额规模 / 阶段收益长期空白。
+  现在 `FundProfile.has_core` 判定核心字段完整性，残缺概况与净值点过少（<40）
+  都会触发按模块补采并回写缓存；合并与补齐同样拒绝残缺概况。
+- 三大报表 Excel 导出为 v0.3.3 已有能力，本版一并验证可用。
+
+---
+
 ## v0.3.3 · 2026-12-07 · 三大报表 Excel 导出
 
 提交：以 Git 标签 `v0.3.3` 为准（`git rev-parse v0.3.3` 可查看完整提交号）

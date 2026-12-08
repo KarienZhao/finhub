@@ -857,7 +857,7 @@ class EastmoneyAdapter(SourceAdapter):
                     return pairs[key]
             return ""
 
-        return FundProfile(
+        profile = FundProfile(
             code=code,
             name=pick("基金简称"),
             full_name=pick("基金全称"),
@@ -880,6 +880,11 @@ class EastmoneyAdapter(SourceAdapter):
             tracking=pick("跟踪标的"),
             source_name=self.capability.label,
         )
+        if not profile.has_core:
+            # 页面结构变化或临时异常导致解析不到核心字段：返回 None，
+            # 让 Registry 判定该模块未填充并交给备用数据源 / 下次重试
+            return None
+        return profile
 
     async def _fetch_fund_nav(self, code: str, pages: int = 25) -> list[FundNavPoint]:
         """拉取基金净值。

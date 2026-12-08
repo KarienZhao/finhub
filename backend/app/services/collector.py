@@ -96,8 +96,21 @@ def _module_count(bundle: DatasetBundle) -> int:
 
 
 def _missing_modules(bundle: DatasetBundle, datasets: tuple[str, ...]) -> list[str]:
-    """缓存里缺失（拉取失败或已过期）的模块。"""
-    return [dataset for dataset in datasets if not getattr(bundle, dataset, None)]
+    """缓存里缺失（拉取失败或已过期）的模块。
+
+    判断到内容级别：残缺的基金概况（名称 / 规模字段大面积为空）和净值点
+    过少的基金净值都视为缺失，避免残缺缓存被长期命中导致页面一直空白。
+    """
+    missing: list[str] = []
+    for dataset in datasets:
+        value = getattr(bundle, dataset, None)
+        if not value:
+            missing.append(dataset)
+        elif dataset == "fund_profile" and not value.has_core:
+            missing.append(dataset)
+        elif dataset == "fund_nav" and len(value) < 40:
+            missing.append(dataset)
+    return missing
 
 
 def _merge_modules(bundle: DatasetBundle, extra: DatasetBundle, datasets: list[str]) -> list[str]:
@@ -106,6 +119,8 @@ def _merge_modules(bundle: DatasetBundle, extra: DatasetBundle, datasets: list[s
     for dataset in datasets:
         value = getattr(extra, dataset, None)
         if not value:
+            continue
+        if dataset == "fund_profile" and not value.has_core:
             continue
         setattr(bundle, dataset, value)
         bundle.module_sources[dataset] = extra.module_sources.get(

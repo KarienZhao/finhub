@@ -202,6 +202,20 @@ class FundProfile(BaseModel):
     dividend: str = ""
     source_name: str = ""
 
+    @property
+    def has_core(self) -> bool:
+        """概况核心字段是否有效（名称 + 至少一项规模数据）。
+
+        页面结构变化或临时拉取失败时会得到一个字段大面积为空的概况对象，
+        这类「残缺概况」不应被缓存长期命中，上层据此触发按模块补采。
+        """
+        scale_fields = (
+            self.establish_scale,
+            self.net_asset,
+            self.share_scale,
+        )
+        return bool(self.name) and any(scale_fields)
+
 
 class FundNavPoint(BaseModel):
     """一个净值点。"""
