@@ -155,6 +155,33 @@
     ]
   };
 
+  // 风险标识统一说明：强调「当前状态提示」而非「近期退市预测」，避免误读引发恐慌
+  var RISK_EXPLAIN_HTML =
+    '<div class="risk-explain__lead">' +
+      '<strong>这是风险提示，不是退市预测。</strong>该标识表示公司当前被交易所实施了风险警示，' +
+      '并不等于近期一定会退市；不少 ST 公司经整改后可以撤销警示。' +
+    '</div>' +
+    '<details class="glossary risk-explain__more">' +
+      '<summary>这个标识到底代表什么？点击展开说明</summary>' +
+      '<dl>' +
+        '<div class="glossary__row"><dt>ST（其他风险警示）</dt><dd>公司经营或内控出现需要提醒投资者的情形，已被交易所标记；整改达标后可申请撤销，退市风险相对低。</dd></div>' +
+        '<div class="glossary__row"><dt>*ST（退市风险警示）</dt><dd>触及退市风险相关的财务或规范指标，风险高于普通 ST。若下一年度仍未达标，才可能被终止上市，并非「马上退市」。</dd></div>' +
+        '<div class="glossary__row"><dt>退市整理期</dt><dd>名称带「退」字，已被决定终止上市，处于最后交易阶段，流动性差、风险最高，普通账户通常无法买入。</dd></div>' +
+        '<div class="glossary__row"><dt>平台如何判定</dt><dd>仅按股票名称、证券类型中的 ST / *ST /「退市」字样做规则识别，不读财报、不计算退市概率，因此只作风险提示，不代表退市时间判断。</dd></div>' +
+      '</dl>' +
+      '<p class="risk-explain__foot">具体状态以交易所与公司公告为准，本说明不构成投资建议。</p>' +
+    '</details>';
+
+  function mountRiskExplain() {
+    ['subjectRiskExplain', 'eligRiskExplain', 'universeRiskExplain'].forEach(function (id) {
+      var el = $(id);
+      if (el && !el.dataset.riskMounted) {
+        el.innerHTML = RISK_EXPLAIN_HTML;
+        el.dataset.riskMounted = '1';
+      }
+    });
+  }
+
   // 指标卡悬浮提示：label 命中即自动加 title
   var METRIC_HINTS = {};
   Object.keys(GLOSSARY).forEach(function (group) {
@@ -287,6 +314,7 @@
   // ---------------------------------------------------------------- 初始化
 
   function init() {
+    mountRiskExplain();
     bindEvents();
     api('/api/meta').then(function (meta) {
       state.meta = meta;
@@ -362,6 +390,14 @@
   // ---------------------------------------------------------------- 事件
 
   function bindEvents() {
+    // 点击抬头风险徽章：展开下方说明，避免只看到警示字样产生误解
+    $('subjectRisk').addEventListener('click', function () {
+      var details = $('subjectRiskExplain').querySelector('details');
+      if (!details) return;
+      details.open = true;
+      $('subjectRiskExplain').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+
     // 侧边导航：普通视图
     document.querySelectorAll('[data-view]').forEach(function (node) {
       node.addEventListener('click', function () {
@@ -908,6 +944,7 @@
     // 风险警示标的：名称含 ST/*ST 时显著标识，提醒退市风险
     var isRisk = data.asset_type === 'stock' && /ST|退/.test((data.name || '').toUpperCase());
     $('subjectRisk').hidden = !isRisk;
+    $('subjectRiskExplain').hidden = !isRisk;
 
     var source = $('subjectSource');
     source.textContent = data.source_name || '';
@@ -1582,7 +1619,7 @@
     $('universeMeta').innerHTML =
       '来源：' + esc(d.source || '—') +
       ' · 沪 ' + (bm.SH || 0) + ' / 深 ' + (bm.SZ || 0) + ' / 北 ' + (bm.BJ || 0) +
-      (d.risk_count ? ' · <strong class="text-danger">风险警示 ' + d.risk_count + ' 只（已特殊标识）</strong>' : '') +
+      (d.risk_count ? ' · 风险警示标的 ' + d.risk_count + ' 只（规则识别，非退市判断）' : '') +
       ' · 已剔除退市标的';
 
     var items = d.items || [];
@@ -1594,7 +1631,7 @@
     var body = items.map(function (x) {
       var risk = x.risk === 'high';
       var riskCell = risk
-        ? '<span class="risk-badge" title="' + esc(x.risk_note || '风险警示标的') + '">⚠ 高风险</span>'
+        ? '<span class="risk-badge" title="' + esc(x.risk_note || '当前被实施风险警示，详见页面说明') + '">⚠ 风险警示</span>'
         : '<span class="risk-normal">正常</span>';
       var rowCls = risk ? ' class="row-risk"' : '';
       return '<tr' + rowCls + '>' +
@@ -1650,10 +1687,18 @@
     }
     if (d.cautions && d.cautions.length) {
       html += '<div class="elig-section elig-caution"><h3>风险提示</h3><ul>' +
-        d.cautions.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul></div>';
+        d.cautions.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>' +
+        '<p class="hint">风险警示为交易所对当前状态的标记，不等于近期退市。' +
+        '<button type="button" class="link-btn" data-risk-detail>什么是风险警示？</button></p></div>';
     }
     html += '<p class="hint">' + esc(d.disclaimer) + '</p></div>';
     $('eligResult').innerHTML = html;
+    var detailBtn = $('eligResult').querySelector('[data-risk-detail]');
+    if (detailBtn) detailBtn.addEventListener('click', function () {
+      var details = $('eligRiskExplain').querySelector('details');
+      if (details) details.open = true;
+      $('eligRiskExplain').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   }
 
 

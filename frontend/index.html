@@ -163,13 +163,14 @@
           <div class="subject__title">
             <h1 id="subjectName">—</h1>
             <span class="subject__code" id="subjectCode"></span>
-            <span class="risk-badge" id="subjectRisk" hidden title="该标的为风险警示股票，存在退市风险，请务必谨慎">⚠ 退市风险警示</span>
+            <span class="risk-badge" id="subjectRisk" hidden role="button" tabindex="0" title="点击查看说明：该标识表示当前被交易所实施风险警示，并不等于近期退市">⚠ 风险警示标的</span>
             <span class="tag-source" id="subjectSource"></span>
             <span class="tag-source is-demo" id="subjectCache" hidden>缓存</span>
             <span class="tag-source is-mixed" id="subjectMixed" hidden></span>
           </div>
           <div class="subject__price" id="subjectPrice"></div>
         </div>
+        <div class="risk-explain" id="subjectRiskExplain" hidden></div>
         <div class="subject__actions">
           <button class="btn btn--outline btn--sm" id="btnRefresh">强制刷新</button>
           <button class="btn btn--primary btn--sm" id="btnWatch">加入自选</button>
@@ -440,6 +441,7 @@
         <div class="eyebrow">ELIGIBILITY</div>
         <h1 class="title">账户可购买性查询</h1>
         <p class="lead">输入股票代码或名称，快速判断普通证券账户是否可以直接买入，以及需要满足的权限条件。</p>
+        <div class="risk-explain" id="eligRiskExplain"></div>
         <div class="card">
           <div class="elig-form">
             <input type="text" id="eligInput" class="input" placeholder="输入股票代码或名称，如 600519 / 宁德时代 / 688981" autocomplete="off" />
@@ -495,6 +497,7 @@
             </div>
           </div>
           <p class="hint" id="universeMeta">覆盖沪深主板 / 创业板 / 科创板 / 北交所全部 A 股，含小市值与新股，已剔除退市标的。</p>
+          <div class="risk-explain" id="universeRiskExplain"></div>
           <div class="universe-search">
             <input type="text" id="universeQuery" class="input" placeholder="搜索代码或名称，如 301661 / 茅台 / 北交所" autocomplete="off" />
             <select id="universeMarket" class="select select--sm">

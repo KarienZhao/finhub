@@ -1088,3 +1088,23 @@ button, input, select { font-family: inherit; }
 .risk-normal { color: var(--text-muted); font-size: 12px; }
 .row-risk { background: #fff7f6; }
 .row-risk td { border-color: #f5d5d2; }
+
+/* 风险标识说明：弱化恐慌，强调「当前状态提示」 */
+.risk-explain { margin: 12px 0; }
+.risk-explain[hidden] { display: none; }
+.risk-explain__lead {
+  padding: 10px 14px; border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm); background: var(--surface-subtle, rgba(0,0,0,.02));
+  font-size: 13px; line-height: 1.7; color: var(--text-secondary);
+}
+.risk-explain__lead strong { color: var(--text); }
+.risk-explain__more { margin-top: 8px; }
+.risk-explain__more dl { grid-template-columns: 170px 1fr; }
+.risk-explain__foot { margin: 0 0 12px; font-size: 12px; color: var(--text-muted); }
+.subject .risk-explain { margin-top: 10px; }
+.subject .risk-explain .glossary { margin-top: 6px; }
+.link-btn {
+  display: inline; padding: 0; border: 0; background: none;
+  color: #165dff; cursor: pointer; font-size: inherit;
+  text-decoration: underline; text-underline-offset: 2px;
+}

@@ -176,7 +176,8 @@ async def get_universe(
                     "security_type": sec_type,
                     "risk": "high" if is_risk else "normal",
                     "risk_note": (
-                        "风险警示标的（ST/*ST），存在退市风险，交易规则与主板不同，请谨慎。"
+                        "当前被实施风险警示（ST/*ST 等），属状态提示，并不等于近期退市；"
+                        "交易规则与主板不同，请留意。"
                         if is_risk
                         else ""
                     ),
