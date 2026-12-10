@@ -1752,24 +1752,10 @@
   function renderAskResult(d) {
     var kindLabel = d.kind === 'topic' ? ('主题 · ' + (d.topic || ''))
       : (d.kind === 'fund' ? '基金' : '股票') + ' · ' + (d.name || d.code);
-    var modeLabel = d.mode === 'llm' ? ('大模型 ' + (d.model || '')) : '规则摘要';
-    var confLabel = d.confidence ? (' · 信息充分度 ' + esc(d.confidence)) : '';
-
-    // 结论 + 因果推断说明（前置，紧随结论）
-    var conclusion = d.conclusion || d.answer || '';
+    var modeLabel = d.mode === 'llm' ? ('大模型 ' + (d.model || '')) : '规则评估';
+    var adv = d.advice || {};
+    var isTopic = adv.scope === 'topic';
     var reasoning = d.reasoning || [];
-    var reasoningHtml = '';
-    if (reasoning.length) {
-      var items = reasoning.map(function (r) {
-        return '<li>' + esc(r).replace(/\n/g, '<br>') + '</li>';
-      }).join('');
-      var title = d.mode === 'llm' ? '因果推断说明' : '线索梳理（规则模式，未作因果推断）';
-      reasoningHtml =
-        '<div class="ask-reasoning">' +
-        '<h3 class="ask-reasoning__title">' + title + confLabel + '</h3>' +
-        '<ol class="ask-reasoning__list">' + items + '</ol>' +
-        '</div>';
-    }
 
     var html =
       '<div class="card ask-card">' +
@@ -1778,17 +1764,61 @@
       '<div class="ask-tags"><span class="tag-category">' + esc(kindLabel) + '</span>' +
       '<span class="tag-source">' + esc(modeLabel) + '</span>' +
       '<span class="tag-source">' + esc(d.collected_at || '') + '</span></div>' +
-      '</div>' +
-      '<div class="ask-section-label">结论</div>' +
-      '<div class="ask-answer">' + esc(conclusion).replace(/\n/g, '<br>') + '</div>' +
-      reasoningHtml +
-      (d.caveats ? '<p class="ask-caveats">' + esc(d.caveats).replace(/\n/g, '<br>') + '</p>' : '') +
-      (d.error ? '<p class="hint">' + esc(d.error) + '</p>' : '') +
-      '<details class="glossary ask-evidence" open><summary>采集到的依据材料（' +
-        ((d.evidence && d.evidence.news || []).length) + ' 条资讯 / ' +
-        ((d.evidence && d.evidence.reports || []).length) + ' 篇研报 / ' +
-        ((d.evidence && d.evidence.policies || []).length) + ' 条政策）</summary>' +
-        '<div class="ask-evidence-body">';
+      '</div>';
+
+    // ===== 投资建议（核心结论）=====
+    if (adv.level) {
+      html += '<div class="ask-advice">' +
+        '<div class="ask-advice__head">' +
+        '<div class="verdict-level ' + esc(adv.level_class || '') + '">' + esc(adv.level) +
+          '<small>' + (adv.score != null ? '综合分 ' + fmtNum(adv.score, 1) : '板块级') + '</small></div>' +
+        '<div class="ask-advice__main">' +
+        '<div class="ask-section-label">投资建议' + (isTopic ? '（板块级）' : '') + '</div>' +
+        '<p class="ask-advice__action">' + esc(adv.action || '') + '</p>' +
+        '</div></div>' +
+        '<p class="ask-advice__summary">' + esc(adv.summary || '') + '</p>';
+      if (adv.weights && adv.weights.length) {
+        html += '<div class="scorebars">' + adv.weights.map(function (w) {
+          var sc = w.score == null ? 50 : w.score;
+          return '<div class="scorebar"><span>' + esc(w.name) + '</span>' +
+            '<i style="width:' + Math.max(2, Math.min(100, sc)) + '%"></i><b>' + fmtNum(sc, 1) + '</b></div>';
+        }).join('') + '</div>';
+      }
+      html += reasonList('支撑理由', adv.supports, 'is-good') +
+        reasonList('风险与注意事项', adv.cautions, 'is-risk');
+      if (adv.entry) {
+        html += '<div class="ask-advice__entry"><strong>操作参考</strong><p>' + esc(adv.entry) + '</p></div>';
+      }
+      if (d.conclusion && d.mode === 'llm') {
+        var llmNote = (d.conclusion || '').split('\n').slice(1).join('\n').trim();
+        if (llmNote) html += '<p class="ask-caveats">模型点评：' + esc(llmNote).replace(/\n/g, '<br>') + '</p>';
+      }
+      html += '</div>';
+    } else {
+      // 兜底：无 advice 时按旧结论展示
+      html += '<div class="ask-section-label">结论</div>' +
+        '<div class="ask-answer">' + esc(d.conclusion || d.answer || '').replace(/\n/g, '<br>') + '</div>';
+    }
+
+    // ===== 因果链 / 依据 =====
+    if (reasoning.length) {
+      var confLabel = d.confidence ? (' · 信息充分度 ' + esc(d.confidence)) : '';
+      html += '<div class="ask-reasoning">' +
+        '<h3 class="ask-reasoning__title">驱动 → 传导 → 结果（因果链）' + confLabel + '</h3>' +
+        '<ol class="ask-reasoning__list">' +
+        reasoning.map(function (r) { return '<li>' + esc(r).replace(/\n/g, '<br>') + '</li>'; }).join('') +
+        '</ol></div>';
+    }
+
+    if (d.caveats) html += '<p class="ask-caveats">' + esc(d.caveats).replace(/\n/g, '<br>') + '</p>';
+    if (d.error) html += '<p class="hint">' + esc(d.error) + '</p>';
+
+    // ===== 依据材料（折叠、默认展开）=====
+    html += '<details class="glossary ask-evidence" open><summary>采集到的依据材料（' +
+      ((d.evidence && d.evidence.news || []).length) + ' 条资讯 / ' +
+      ((d.evidence && d.evidence.reports || []).length) + ' 篇研报 / ' +
+      ((d.evidence && d.evidence.policies || []).length) + ' 条政策）</summary>' +
+      '<div class="ask-evidence-body">';
     var ev = d.evidence || {};
     if ((ev.news || []).length) {
       html += '<h4>财经资讯</h4><ul class="ask-evidence-list">' +

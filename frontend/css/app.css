@@ -1129,6 +1129,30 @@ button, input, select { font-family: inherit; }
   border-left: 3px solid var(--primary, #165dff);
   border-radius: var(--radius); white-space: normal;
 }
+/* 投资建议卡片（问答结论核心） */
+.ask-advice {
+  margin-top: 12px; padding: 18px;
+  background: var(--bg); border: 1px solid var(--border);
+  border-left: 4px solid var(--primary, #165dff);
+  border-radius: var(--radius);
+}
+.ask-advice__head { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.ask-advice__head .verdict-level { flex: 0 0 auto; min-width: 104px; text-align: center; }
+.ask-advice__main { flex: 1; min-width: 220px; }
+.ask-advice__main .ask-section-label { margin-top: 0; }
+.ask-advice__action {
+  margin: 4px 0 0; font-size: 15px; line-height: 1.7; font-weight: 600; color: var(--primary, #165dff);
+}
+.ask-advice__summary {
+  margin: 14px 0 0; padding-top: 12px; border-top: 1px dashed var(--border);
+  font-size: 13px; line-height: 1.7; color: var(--text-secondary, #4e5969);
+}
+.ask-advice__entry {
+  margin-top: 12px; padding: 12px 14px; border-radius: var(--radius-sm, 6px);
+  background: var(--surface-subtle, #f7f9fc); font-size: 13px; line-height: 1.7;
+}
+.ask-advice__entry strong { color: var(--text); }
+.ask-advice__entry p { margin: 4px 0 0; color: var(--text-secondary, #4e5969); }
 .ask-reasoning {
   margin-top: 14px; padding: 14px 18px;
   background: var(--surface-subtle, #f7f9fc); border: 1px solid var(--border);

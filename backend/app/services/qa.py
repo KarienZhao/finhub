@@ -23,7 +23,7 @@ from typing import Any
 from ..adapters.eastmoney import EastmoneyAdapter
 from ..adapters.registry import registry
 from ..core.config import settings
-from . import llm, policy, research, resolver, store
+from . import llm, policy, research, resolver, store, verdict
 
 logger = logging.getLogger(__name__)
 
@@ -283,15 +283,153 @@ def _extract_causal_clues(info: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _direction_from(question: str, info: dict[str, Any]) -> str:
-    """从问题与标题判断涨跌方向，仅供因果措辞使用。"""
-    text = question + " " + " ".join(
-        (n.get("title", "") for n in (info.get("news") or [])[:8])
-    )
-    if any(w in text for w in ("跌停", "大跌", "暴跌", "下跌", "走低", "下挫", "跳水")):
+    """判断涨跌方向仅供因果措辞：优先看问题本身的意图，问题无方向才回退标题。"""
+    down = ("为什么跌", "为啥跌", "为何跌", "跌停", "大跌", "暴跌", "下跌", "走低", "下挫", "跳水", "为什么降", "为啥降")
+    up = ("为什么涨", "为啥涨", "为何涨", "涨停", "大涨", "飙升", "上涨", "走高", "反弹", "爆发", "飙涨", "为什么升", "为啥升")
+    # 先看问题意图（「值得买吗」等问题无方向，不应被标题带偏）
+    if any(w in question for w in down):
         return "下跌"
-    if any(w in text for w in ("涨停", "大涨", "飙升", "上涨", "走高", "反弹", "爆发", "飙涨")):
+    if any(w in question for w in up):
+        return "上涨"
+    # 问题无明确方向时，用资讯标题的多数情绪，而非单个词命中
+    titles = " ".join((n.get("title", "") for n in (info.get("news") or [])[:10]))
+    d_hits = sum(1 for w in ("跌停", "大跌", "下跌", "走低", "下挫") if w in titles)
+    u_hits = sum(1 for w in ("涨停", "大涨", "上涨", "走高", "飙升", "爆发") if w in titles)
+    if d_hits > u_hits:
+        return "下跌"
+    if u_hits > d_hits:
         return "上涨"
     return "波动"
+
+
+def _asset_advice(v: dict[str, Any]) -> dict[str, Any]:
+    """把「买入评估」结果转成问答用的统一投资建议结构。"""
+    vd = v.get("verdict") or {}
+    entry = v.get("entry") or {}
+    level = vd.get("level") or "暂不推荐"
+    # 等级 → 可操作动作
+    _ACTION = {
+        "推荐关注": "可分批纳入观察并择机布局，单一标的控制仓位。",
+        "谨慎看好": "小仓位分批试探，等短板改善或回调企稳后再考虑加仓。",
+        "观望等待": "先观察不新增，等业绩/评级/政策或价格出现改善再评估。",
+        "暂不推荐": "不建议新增仓位，已持仓者关注风险、控制回撤。",
+    }
+    supports = [
+        x for x in (vd.get("supports") or []) if x
+    ][:5]
+    cautions = [
+        x for x in (vd.get("cautions") or []) if x
+    ][:5]
+    notes: list[str] = list(v.get("notes") or [])
+    # verdict 的 entry 是结构化的（trend/method/entry_zone/stop_loss），需拼成可读文案
+    if entry.get("available"):
+        bits = []
+        if entry.get("trend"):
+            bits.append("技术形态" + str(entry["trend"]))
+        if entry.get("method"):
+            bits.append(str(entry["method"]))
+        zone = entry.get("entry_zone") or []
+        if len(zone) == 2:
+            bits.append(f"参考入场区间 {zone[0]}~{zone[1]}")
+        if entry.get("stop_loss") is not None:
+            bits.append(f"止损参考 {entry['stop_loss']}")
+        if entry.get("reference_target") is not None:
+            bits.append(f"目标参考 {entry['reference_target']}")
+        entry_text = "；".join(bits) + "。" if bits else "见下方技术面数据，结合自身成本决定。"
+    else:
+        entry_text = (entry.get("summary") or "未获取到技术面入场参考，建议结合自身成本与风险偏好决定。")
+    return {
+        "scope": "asset",
+        "level": level,
+        "level_class": vd.get("level_class") or "is-wait",
+        "score": vd.get("score"),
+        "action": _ACTION.get(level, _ACTION["观望等待"]),
+        "summary": vd.get("summary") or f"综合评估为「{level}」。",
+        "supports": supports,
+        "cautions": cautions,
+        "entry": entry_text,
+        "weights": vd.get("weights") or [],
+        "detail": vd.get("detail") or {},
+        "notes": notes,
+        "source_name": v.get("source_name") or "",
+        "from_cache": bool(v.get("from_cache")),
+    }
+
+
+def _topic_advice(topic: str, info: dict[str, Any], clues: list[dict[str, Any]]) -> dict[str, Any]:
+    """板块 / 主题级投资建议：无具体标的，基于情绪+政策+驱动给方向性判断。
+
+    评分只用确实采到的信号，缺失不臆测；明确标注为板块级、需落到个股再评估。
+    """
+    sentiment = info.get("news_sentiment") or {}
+    direction = info.get("policy_direction") or {}
+    news = info.get("news") or []
+    policies = info.get("policies") or []
+    reports = info.get("reports") or []
+
+    # 信号分（50 为中性基准）：资讯情绪 ±20、政策方向 ±20、因果驱动条数 ±6
+    score = 50.0
+    parts: list[tuple[str, float, float, bool]] = []
+    s_score = sentiment.get("score")
+    if s_score is not None:
+        score += (float(s_score) - 50) * 0.4
+        parts.append(("资讯情绪", float(s_score), sentiment.get("count", 0) > 0))
+    p_score = direction.get("score")
+    if p_score is not None:
+        score += (float(p_score) - 50) * 0.4
+        parts.append(("政策方向", float(p_score), direction.get("count", 0) > 0))
+    if clues:
+        score += min(len(clues), 4) * 1.5
+    score = max(0, min(100, round(score, 1)))
+
+    from .verdict import _level as _verdict_level
+    level, css = _verdict_level(score)
+    # 板块口径措辞，避免「买入个股」的误导
+    _BOARD_ACTION = {
+        "推荐关注": "板块信号整体偏积极，可纳入关注清单、跟踪龙头回调机会，勿盲目追高。",
+        "谨慎看好": "板块有积极信号但持续性待验证，建议轻仓或等回调确认再考虑参与。",
+        "观望等待": "板块信号一般，建议先观察，等政策/业绩/资金面出现更明确改善再评估。",
+        "暂不推荐": "板块信号偏弱或风险较高，建议回避追高，等待风险释放。",
+    }
+    supports: list[str] = []
+    if news:
+        supports.append(
+            f"采集到 {len(news)} 条相关资讯，情绪{sentiment.get('label','中性')}"
+            f"（正向词{sentiment.get('positive_hits',0)}/负向词{sentiment.get('negative_hits',0)}）。"
+        )
+    if policies:
+        supports.append(f"关联 {len(policies)} 条政策，整体方向{direction.get('label','中性')}。")
+    if reports:
+        supports.append(f"近一年相关研报 {len(reports)} 篇。")
+    if clues:
+        supports.append(f"从资讯中识别到 {len(clues)} 条可能的驱动线索（见下方因果链）。")
+
+    cautions = ["板块级判断不构成个股建议；落到具体标的前请单独查看该股的「买入评估」。"]
+    if not policies:
+        cautions.append("未检索到直接相关政策，需自行关注行业监管变化。")
+    if not clues:
+        cautions.append("材料中未发现明确驱动原因，方向判断的证据较弱。")
+
+    return {
+        "scope": "topic",
+        "level": level,
+        "level_class": css,
+        "score": score,
+        "action": _BOARD_ACTION.get(level, _BOARD_ACTION["观望等待"]),
+        "summary": f"「{topic}」板块综合信号评分 {score}（{level}），{_BOARD_ACTION.get(level, '')}",
+        "supports": supports[:5],
+        "cautions": cautions[:5],
+        "entry": "板块不对应单一买点；若参与，优先选择基本面向好、流动性充足的龙头，并控制单一板块仓位。",
+        "weights": [
+            {"name": n, "score": sc, "has_data": ok} for n, sc, ok in parts
+        ],
+        "detail": {"资讯情绪": s_score if s_score is not None else "无数据",
+                   "政策方向": p_score if p_score is not None else "无数据",
+                   "驱动线索": len(clues)},
+        "notes": [],
+        "source_name": "板块级规则评估",
+        "from_cache": False,
+    }
 
 
 def _rule_answer(question: str, kind: str, info: dict[str, Any]) -> dict[str, Any]:
@@ -414,51 +552,95 @@ def _rule_answer(question: str, kind: str, info: dict[str, Any]) -> dict[str, An
     }
 
 async def answer_question(question: str) -> dict[str, Any]:
-    """问答主入口。返回结构化结果供 API 与前端渲染。"""
+    """问答主入口：先给可执行的投资建议，再附因果链与依据材料。
+
+    个股/基金：直接复用「买入评估」的评分与等级，结论即操作建议；
+    主题/板块：基于情绪+政策+驱动给板块级方向建议（无具体标的）。
+    大模型配置后用于把建议与因果组织成更自然的语言，不替代规则评分。
+    """
     question = (question or "").strip()
     if len(question) < 2:
         raise ValueError("问题太短，请至少输入 2 个字")
 
     classified = await _classify(question)
     kind = classified["kind"]
-    if kind == "topic":
+
+    advice: dict[str, Any]
+    info: dict[str, Any]
+    verdict_payload: dict[str, Any] | None = None
+
+    if kind in ("stock", "fund"):
+        # 复用买入评估：完整评分/等级/支撑/风险/入场，作为结论核心
+        try:
+            verdict_payload = await verdict.build_verdict(kind, classified["code"])
+        except Exception as exc:  # noqa: BLE001
+            # 无真实数据（demo/404）时不编造建议，明确告知
+            detail = getattr(exc, "detail", None)
+            msg = detail if isinstance(detail, str) else (
+                f"未获取到 {kind} {classified['code']} 的真实数据，为避免误导，本次不给出投资建议。"
+            )
+            raise ValueError(msg) from exc
+        advice = _asset_advice(verdict_payload)
+        # 资讯/研报/政策来自评估自身的采集结果（已聚合），供因果链与依据区使用
+        info = dict(verdict_payload.get("research") or {})
+        info["code"] = classified["code"]
+        info["name"] = verdict_payload.get("name") or classified["name"]
+        info["topic"] = ""
+        snapshot = {}
+        quote = (verdict_payload.get("market") or {})
+        if quote:
+            snapshot = {"quote": quote}
+        info["snapshot"] = snapshot
+    else:
         info = await _collect_topic(classified["topic"])
         info["topic"] = classified["topic"]
-    else:
-        info = await _collect_asset(kind, classified["code"], classified["name"])
-        info["code"] = classified["code"]
-        info["name"] = classified["name"]
 
-    materials = _materials_text(question, kind, info)
+    # 因果链（规则提取，始终有据可依）
+    clues = _extract_causal_clues(info)
+    rule_causal = _rule_answer(question, kind, info)  # 取其 reasoning 作为因果链与 caveats
+    reasoning = rule_causal.get("reasoning") or []
+
+    if kind == "topic":
+        advice = _topic_advice(classified["topic"], info, clues)
+
+    # 结论 = 投资建议的一句话；reasoning = 因果/依据链
+    conclusion = advice["summary"]
+    confidence = rule_causal.get("confidence", "")
+
+    # 大模型：把建议 + 因果材料组织成自然语言点评（不改规则评分）
     mode = "rule"
     model = ""
     error = ""
-    structured = False
-    result: dict[str, Any] = {}
-
     if llm.is_configured():
         try:
+            materials = _materials_text(question, kind, info)
+            materials += "\n\n===== 系统给出的投资建议（规则评分，不可推翻）=====\n"
+            materials += f"等级：{advice['level']}；评分：{advice.get('score')}；操作：{advice['action']}\n"
+            materials += "理由：" + "；".join(advice.get("supports") or [])
             result = await llm.answer(question, materials)
             mode = "llm"
             model = result.get("model", "")
-            structured = result.get("structured", False)
+            extra = (result.get("conclusion") or "").strip()
+            if extra:
+                # 规则结论在前，模型点评作为补充，避免模型推翻评分
+                conclusion = advice["summary"] + "\n" + extra
+                llm_reasoning = result.get("reasoning") or []
+                if llm_reasoning:
+                    reasoning = list(llm_reasoning) + reasoning
         except Exception as exc:  # noqa: BLE001
-            logger.warning("大模型回答失败，降级为规则摘要：%s", exc)
-            error = f"大模型调用失败，已降级为规则摘要：{exc}"
+            logger.warning("大模型点评失败，保留规则建议：%s", exc)
+            error = f"大模型点评失败，已保留规则建议：{exc}"
 
-    if mode != "llm" or not result.get("conclusion"):
-        result = _rule_answer(question, kind, info)
+    caveats = (
+        rule_causal.get("caveats", "")
+        + " 投资建议由规则评分给出，仅供参考，不构成投资建议；请核实原始信息并结合自身风险承受能力决策。"
+    )
 
-    conclusion = result.get("conclusion", "")
-    reasoning = result.get("reasoning") or []
-    confidence = result.get("confidence", "")
-    caveats = result.get("caveats", "")
-
-    # answer 保留旧的「结论 + 推断要点」纯文本，兼容旧前端；新前端用独立字段。
-    answer_parts = [conclusion]
+    # answer 纯文本（兼容旧渲染）：建议 + 因果链 + 免责
+    answer_parts = [conclusion, "", "投资建议：", advice["action"]]
     if reasoning:
         answer_parts.append("")
-        answer_parts.append("因果推断说明：")
+        answer_parts.append("因果链与依据：")
         answer_parts.extend("· " + r for r in reasoning)
     if caveats:
         answer_parts.append("")
@@ -478,7 +660,8 @@ async def answer_question(question: str) -> dict[str, Any]:
         "reasoning": reasoning,
         "confidence": confidence,
         "caveats": caveats,
-        "structured": structured,
+        "advice": advice,
+        "structured": mode == "llm",
         "error": error,
         "collected_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "evidence": {
@@ -494,3 +677,4 @@ async def answer_question(question: str) -> dict[str, Any]:
         ],
         "disclaimer": "本回答基于公开信息自动整理，不构成投资建议；具体决策请核实原始信息并结合自身情况。",
     }
+
