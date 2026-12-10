@@ -229,8 +229,77 @@ def _materials_text(question: str, kind: str, info: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+# --- 因果线索提取：只抽取材料里媒体明确写出的原因/驱动句，不臆造 ---
+_CAUSAL_SIGNALS = (
+    "催化", "推动", "带动", "提振", "刺激", "助力", "驱动", "引发", "导致",
+    "利好", "支撑", "推升", "引爆", "激活", "受益", "得益于", "由于", "因为",
+    "原因", "叠加", "影响", "国产替代", "供应受限", "供应紧张", "减产", "停产",
+    "涨价", "需求", "订单", "获批", "试点", "补贴", "降准", "降息", "资金流入",
+    "北向", "ETF", "放量", "情绪", "风险偏好", "避险", "外围", "复苏", "回暖",
+    "主要因", "背后", "归因于", "源于", "促使",
+)
+_DRIVER_CATEGORIES = (
+    ("政策与监管", ("政策", "规划", "获批", "试点", "补贴", "降准", "降息", "监管",
+                 "国务院", "部委", "指导意见", "方案", "专项", "立法", "国常会")),
+    ("产业与供需", ("供应", "国产替代", "减产", "停产", "涨价", "需求", "订单",
+                 "产能", "制程", "供应链", "原材料", "供需", "库存", "出厂价", "开工")),
+    ("资金与交易", ("资金", "ETF", "北向", "主力", "放量", "成交", "增持", "融资",
+                 "流入", "回购", "基金", "杠杆", "两融")),
+    ("市场情绪与外围", ("情绪", "风险偏好", "避险", "外围", "美股", "隔夜", "小作文",
+                   "传闻", "投机", "追涨", "恐慌", "乐观", "反弹", "催化")),
+)
+_SENT_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
+
+
+def _extract_causal_clues(info: dict[str, Any]) -> list[dict[str, Any]]:
+    """从资讯标题/摘要里抽含因果信号词的句子，标注来源与驱动类别。"""
+    seen: set[str] = set()
+    clues: list[dict[str, Any]] = []
+    for n in (info.get("news") or []):
+        text = f"{n.get('title', '')}。{n.get('summary', '')}"
+        for sent in _SENT_SPLIT_RE.split(text):
+            s = sent.strip(" ，,、:：|	")
+            if len(s) < 10 or len(s) > 140:
+                continue
+            if not any(w in s for w in _CAUSAL_SIGNALS):
+                continue
+            # 过滤「接下来分析…原因 / 发生了什么」等无实质因果的引导句
+            if any(p in s for p in ("分析一下", "发生了什么", "原因如下", "我们来看", "怎么回事")):
+                continue
+            key = s[:32]
+            if key in seen:
+                continue
+            seen.add(key)
+            # 一条线索只归一个主维度，避免同一句在多处重复出现
+            cats = [name for name, words in _DRIVER_CATEGORIES
+                    if any(w in s for w in words)]
+            clues.append({
+                "text": s,
+                "media": n.get("media", ""),
+                "date": n.get("date", ""),
+                "categories": cats[:1] or ["其他驱动"],
+            })
+    return clues
+
+
+def _direction_from(question: str, info: dict[str, Any]) -> str:
+    """从问题与标题判断涨跌方向，仅供因果措辞使用。"""
+    text = question + " " + " ".join(
+        (n.get("title", "") for n in (info.get("news") or [])[:8])
+    )
+    if any(w in text for w in ("跌停", "大跌", "暴跌", "下跌", "走低", "下挫", "跳水")):
+        return "下跌"
+    if any(w in text for w in ("涨停", "大涨", "飙升", "上涨", "走高", "反弹", "爆发", "飙涨")):
+        return "上涨"
+    return "波动"
+
+
 def _rule_answer(question: str, kind: str, info: dict[str, Any]) -> dict[str, Any]:
-    """无大模型时的规则回答：结论 + 材料线索梳理（明确标注未作因果推断）。"""
+    """无大模型时的规则回答：从材料里的因果句提炼「驱动 → 传导 → 结论」链。
+
+    只使用材料中媒体明确写出的原因/驱动句，措辞用「可能/或受…影响」体现推断，
+    绝不臆造材料里没有的因果关系；没有因果线索时降级为客观线索罗列。
+    """
     news = info.get("news") or []
     policies = info.get("policies") or []
     reports = info.get("reports") or []
@@ -245,40 +314,102 @@ def _rule_answer(question: str, kind: str, info: dict[str, Any]) -> dict[str, An
             "caveats": "建议换一个更具体的关键词（如公司名、行业名、代码），或稍后再试。",
         }
 
-    subject = f"「{info.get('topic', '')}」" if kind == "topic" else f"{info.get('name','')}（{info.get('code','')}）"
-    conclusion = (
-        f"围绕{subject}，本次实时采集到 {len(news)} 条资讯、{len(reports)} 篇研报、"
-        f"{len(policies)} 条相关政策；资讯情绪{sentiment.get('label','中性')}，"
-        f"政策方向{direction.get('label','中性')}。以下为材料要点，供判断参考。"
-    )
+    subject = (f"「{info.get('topic', '')}」" if kind == "topic"
+               else f"{info.get('name', '')}（{info.get('code', '')}）")
+    move = _direction_from(question, info)
+    clues = _extract_causal_clues(info)
 
+    # 按驱动类别聚合（一条线索可归多类，各维度独立成链）
+    by_cat: dict[str, list[dict[str, Any]]] = {}
+    for c in clues:
+        for cat in c["categories"]:
+            by_cat.setdefault(cat, []).append(c)
+
+    # 每个维度的典型传导路径（驱动 → 中间环节 → 结果），用推断措辞
+    _TRANSMIT = {
+        "政策与监管": "政策信号降低不确定性、抬升行业景气预期，可能引导资金提前布局并推升板块估值",
+        "产业与供需": "供给受限或需求放量改变供需格局，可能推升价格与业绩预期、带动相关个股",
+        "资金与交易": "ETF 与成交放量带来增量买盘，可能放大涨幅并形成短线赚钱效应",
+        "市场情绪与外围": "外围映射与情绪升温可能提升风险偏好，吸引短线资金跟进、放大波动",
+        "其他驱动": "上述表述可能通过改善预期与情绪，对标的形成阶段性影响",
+    }
     reasoning: list[str] = []
-    if news:
-        titles = "；".join(
-            f"[{n.get('date','')}] {n.get('title','')}" for n in news[:4]
+    for cat in ("政策与监管", "产业与供需", "资金与交易", "市场情绪与外围", "其他驱动"):
+        items = by_cat.get(cat) or []
+        if not items:
+            continue
+        picked = items[:2]
+        evidence = "；".join(
+            f"{x['text']}" + (f"（{x['media']} {x['date']}）" if x.get("media") else "")
+            for x in picked
         )
         reasoning.append(
-            f"财经资讯（情绪{sentiment.get('label','中性')}，正向词{sentiment.get('positive_hits',0)}/"
-            f"负向词{sentiment.get('negative_hits',0)}）：{titles}。"
+            f"【{cat}】驱动：{evidence} → 传导：{_TRANSMIT[cat]} → 结果：可能促成{subject}{move}。"
         )
+
+    # 政策方向单列（结构体判定，非臆测）
     if policies:
-        titles = "；".join(f"[{p.get('date','')}] {p.get('title','')}" for p in policies[:3])
-        reasoning.append(f"政策面（整体方向{direction.get('label','中性')}）：{titles}。")
-    if reports:
         titles = "；".join(
-            f"[{r.get('date','')}] {r.get('org','')} {r.get('title','')}（评级{r.get('rating','')}）"
-            for r in reports[:3]
+            f"[{p.get('date','')}] {p.get('title','')}" for p in policies[:3]
         )
-        reasoning.append(f"机构研报：{titles}。")
+        reasoning.append(
+            f"【政策面】{titles}——政策整体方向{direction.get('label','中性')}，"
+            f"可能对{subject}的{move}形成外部背景。"
+        )
+
+    # 完全没有因果句时，如实降级为线索罗列（不冒充因果）
+    if not reasoning:
+        if news:
+            titles = "；".join(
+                f"[{n.get('date','')}] {n.get('title','')}" for n in news[:4]
+            )
+            reasoning.append(f"采集到的资讯：{titles}。")
+        if reports:
+            titles = "；".join(
+                f"[{r.get('date','')}] {r.get('org','')} {r.get('title','')}（评级{r.get('rating','')}）"
+                for r in reports[:3]
+            )
+            reasoning.append(f"机构研报：{titles}。")
+
+    if clues:
+        dv = "、".join(f"{cat}({len(v)}条)" for cat, v in
+                      sorted(by_cat.items(), key=lambda kv: -len(kv[1]))[:3])
+        conclusion = (
+            f"从本次实时采集的材料看，{subject}{move}可能主要受以下因素驱动：{dv}。"
+            f"下面按驱动维度列出材料依据与传导逻辑（基于媒体报道表述的推断，非必然因果）。"
+        )
+        confidence = "中"
+    else:
+        conclusion = (
+            f"本次围绕{subject}采集到 {len(news)} 条资讯、{len(reports)} 篇研报、"
+            f"{len(policies)} 条政策，资讯情绪{sentiment.get('label','中性')}，"
+            f"但材料中未出现明确的原因表述，无法据此给出有依据的因果判断，仅罗列线索供参考。"
+        )
+        confidence = "低"
+
+    # 方向与材料情绪矛盾时给提示（用户问跌但材料偏多/反向，反之亦然）
+    _conflict = ""
+    _q_move = _direction_from(question, {"news": []})
+    if _q_move in ("上涨", "下跌") and clues:
+        _pos = sentiment.get("positive_hits", 0)
+        _neg = sentiment.get("negative_hits", 0)
+        if _q_move == "下跌" and _pos > _neg * 2:
+            _conflict = "注意：问题关注下跌，但采集到的资讯整体偏正面，可能是采集时点与问题关注时点不同，请以原文时间核实。"
+        elif _q_move == "上涨" and _neg > _pos * 2:
+            _conflict = "注意：问题关注上涨，但采集到的资讯整体偏负面，可能是采集时点与问题关注时点不同，请以原文时间核实。"
 
     caveats = (
-        "当前为规则摘要模式，以上仅按材料罗列线索、未作因果推断；新闻标题仅代表媒体观点，"
-        "请点击来源核实原文。配置大模型后可生成带因果推断的解读。以上仅为公开信息整理，不构成投资建议。"
+        "说明：以上「驱动 → 传导」链条提取自媒体标题/摘要里明确写出的原因表述，"
+        "用「可能/或受…影响」体现推断性质，属于相关性线索而非经证实的因果结论；"
+        "新闻标题仅代表媒体观点，请点击来源核实原文。"
+        + ("配置大模型后可生成更完整、连贯的因果解读。" if not clues else "")
+        + (" " + _conflict if _conflict else "")
+        + "以上仅为公开信息整理，不构成投资建议。"
     )
     return {
         "conclusion": conclusion,
         "reasoning": reasoning,
-        "confidence": "中" if (news and (policies or reports)) else "低",
+        "confidence": confidence,
         "caveats": caveats,
     }
 
