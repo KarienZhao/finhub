@@ -5,6 +5,33 @@
 
 ---
 
+## v0.6.0 · 2026-12-10 · 智能问答模块（提问 → 搜集 → 混合回答）
+
+提交：以 Git 标签 `v0.6.0` 为准（`git rev-parse v0.6.0` 可查看完整提交号）
+
+**改动文件**
+- `backend/app/services/qa.py`（新增）、`backend/app/services/llm.py`（新增）
+- `backend/app/core/config.py`、`backend/app/api/routes.py`
+- `frontend/index.html`、`frontend/js/app.js`、`frontend/css/app.css`
+- `.env.example`、`README.md`
+
+**变更**
+- 新增「智能问答」模块：用户输入自然语言问题（如「为啥今天半导体涨停」），
+  系统先实时采集财经资讯、机构研报与国家政策，再基于材料生成回答。
+  支持两类问题：主题 / 板块类（按关键词搜资讯 + 筛政策）与个股 / 基金类
+  （复用资讯 / 研报 / 政策采集，有缓存时附行情快照）。
+- 混合回答引擎：`backend/app/services/llm.py` 提供 OpenAI 兼容客户端，
+  配置 `LLM_API_KEY`（及可选 `LLM_BASE_URL` / `LLM_MODEL`）后由大模型基于材料
+  组织自然语言回答；未配置或调用失败自动降级为规则摘要，模块始终可用。
+  system 提示严格要求只依据材料、不编造、附免责声明。
+- 回答结构：结论 + 可展开的依据材料（资讯 / 研报 / 政策，带原文链接）+ 采集时间 +
+  引擎模式 + 免责声明；材料为空时明确「信息不足」，不使用演示数据作答。
+- `/api/meta` 增加 `llm.configured` / `llm.model`，前端据此标注当前引擎。
+- 文档：`.env.example` 增加 LLM 配置模板（空白、不入库），README 增补模块、
+  API 与配置说明；风险警示表述统一为「状态提示 ≠ 近期退市」。
+
+---
+
 ## v0.5.1 · 2026-12-08 · 风险警示标识增加说明，避免误读为「近期退市」
 
 提交：以 Git 标签 `v0.5.1` 为准（`git rev-parse v0.5.1` 可查看完整提交号）

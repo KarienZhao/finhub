@@ -32,7 +32,9 @@ from ..models.schemas import (
 from ..services import (
     collector,
     eligibility,
+    llm,
     policy,
+    qa,
     recommender,
     report_download,
     resolver,
@@ -117,6 +119,10 @@ async def get_meta() -> dict[str, Any]:
         "sources": registry.describe(),
         "statement_labels": STATEMENT_LABELS,
         "cache": store.count_snapshots(),
+        "llm": {
+            "configured": llm.is_configured(),
+            "model": settings.LLM_MODEL if llm.is_configured() else "",
+        },
     }
 
 
@@ -495,6 +501,26 @@ async def get_policies(refresh: bool = False) -> dict[str, Any]:
     payload["from_cache"] = False
     payload["cached_at"] = payload.get("generated_at", "")
     return payload
+
+
+# ---------------------------------------------------------------------- 智能问答
+
+
+@router.post("/ask")
+async def post_ask(payload: dict[str, Any]) -> dict[str, Any]:
+    """用户提问 → 采集财经资讯 / 研报 / 政策 → 混合方式生成回答。
+
+    请求体：{"question": "为啥今天半导体涨停"}
+    未配置大模型时自动降级为规则摘要，模块始终可用。
+    """
+    question = str(payload.get("question") or "").strip()
+    try:
+        return await qa.answer_question(question)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("智能问答失败")
+        raise HTTPException(status_code=502, detail=f"问答处理失败：{exc}") from exc
 
 
 # ---------------------------------------------------------------------- 买入评估

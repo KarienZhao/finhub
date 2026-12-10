@@ -1108,3 +1108,27 @@ button, input, select { font-family: inherit; }
   color: #165dff; cursor: pointer; font-size: inherit;
   text-decoration: underline; text-underline-offset: 2px;
 }
+
+/* 智能问答 */
+.ask-form { display: flex; gap: 10px; align-items: stretch; }
+.ask-form .ask-input { flex: 1; resize: vertical; min-height: 62px; line-height: 1.6; }
+.ask-form .btn { align-self: flex-start; white-space: nowrap; }
+.ask-examples { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.ask-card { margin-top: 16px; }
+.ask-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.ask-question { margin: 0; font-size: 18px; font-weight: 600; color: var(--text); }
+.ask-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.ask-answer {
+  margin-top: 14px; padding: 16px 18px; line-height: 1.85;
+  font-size: 14px; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: var(--radius); white-space: normal;
+}
+.ask-evidence { margin-top: 14px; }
+.ask-evidence-body { padding: 4px 0 12px; }
+.ask-evidence-body h4 { margin: 12px 0 6px; font-size: 13px; color: var(--text); }
+.ask-evidence-list { margin: 0; padding-left: 18px; }
+.ask-evidence-list li { margin-bottom: 8px; font-size: 13px; line-height: 1.6; }
+.ask-evidence-list a { color: #165dff; text-decoration: none; }
+.ask-evidence-list a:hover { text-decoration: underline; }
+.ask-evidence-meta { display: block; font-size: 12px; color: var(--text-muted); margin-top: 2px; }

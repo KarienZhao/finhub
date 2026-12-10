@@ -82,6 +82,17 @@
         </div>
 
         <div class="nav__group">
+          <div class="nav__item" data-view="ask">
+            <span class="nav__icon">?</span>
+            <span class="nav__text">
+              <strong>智能问答</strong>
+              <small>提问 · 搜集 · 回答</small>
+            </span>
+            <span class="badge badge--ghost">NEW</span>
+          </div>
+        </div>
+
+        <div class="nav__group">
           <div class="nav__item" data-view="verdict">
             <span class="nav__icon">⚖</span>
             <span class="nav__text">
@@ -589,6 +600,31 @@
           <button class="seg__btn" data-filter="themes">主题映射</button>
         </div>
         <div id="policyList"></div>
+      </section>
+
+      <!-- ============ 视图：智能问答 ============ -->
+      <section class="view" id="view-ask">
+        <div class="eyebrow">ASK</div>
+        <h1 class="title">智能问答</h1>
+        <p class="lead">
+          用自然语言提问，系统先实时搜集相关财经资讯、机构研报与国家政策，再基于这些材料生成回答。
+          回答只依据采到的公开信息，不构成投资建议。
+        </p>
+        <div class="card">
+          <div class="ask-form">
+            <textarea id="askInput" class="input ask-input" rows="2" maxlength="200"
+              placeholder="例如：为啥今天半导体涨停？贵州茅台最近值得关注吗？新能源板块有什么政策利好？"></textarea>
+            <button class="btn btn--primary" id="btnAsk">提问</button>
+          </div>
+          <div class="ask-examples" id="askExamples">
+            <span class="hint">试试：</span>
+            <button class="chip" data-question="为啥今天半导体涨停？">为啥今天半导体涨停？</button>
+            <button class="chip" data-question="贵州茅台最近值得关注吗？">贵州茅台最近值得关注吗？</button>
+            <button class="chip" data-question="新能源板块有什么最新政策？">新能源板块有什么最新政策？</button>
+          </div>
+          <p class="hint" id="askModeHint">回答引擎加载中…</p>
+        </div>
+        <div id="askResult"></div>
       </section>
 
       <!-- ============ 视图：买入评估 ============ -->

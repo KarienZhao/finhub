@@ -322,6 +322,7 @@
       renderQuickChips();
       renderModuleGuide();
       renderWatchStatusOptions();
+      renderAskModeHint();
       // 深链接场景下分析结果可能先于元信息返回，这里补渲染一次（报表科目名依赖元信息）
       if (state.data) renderAll();
     }).catch(function (err) {
@@ -396,6 +397,18 @@
       if (!details) return;
       details.open = true;
       $('subjectRiskExplain').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+
+    // 智能问答：提问按钮、示例中问题（回车提交，Shift+Enter 换行）
+    $('btnAsk').addEventListener('click', function () { runAsk(); });
+    $('askInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); runAsk(); }
+    });
+    $('askExamples').addEventListener('click', function (e) {
+      var chip = e.target.closest('[data-question]');
+      if (!chip) return;
+      $('askInput').value = chip.getAttribute('data-question');
+      runAsk();
     });
 
     // 侧边导航：普通视图
@@ -1701,6 +1714,96 @@
     });
   }
 
+
+  // ================================================================ 智能问答
+
+  function renderAskModeHint() {
+    var meta = state.meta || {};
+    var llm = meta.llm || {};
+    $('askModeHint').innerHTML = llm.configured
+      ? '回答引擎：<strong>大模型 ' + esc(llm.model || '') + '</strong> · 基于实时采集材料生成，不编造数据。'
+      : '回答引擎：<strong>规则摘要</strong>（未配置大模型）· 汇总实时采集材料，不做因果推断。'
+        + ' 如需自然语言解读，可在本地 .env 配置 <code>LLM_API_KEY</code>（不入库）。';
+  }
+
+  function runAsk() {
+    var question = ($('askInput').value || '').trim();
+    if (question.length < 2) { toast('请输入至少 2 个字的问题'); return; }
+    $('btnAsk').disabled = true;
+    $('btnAsk').textContent = '搜集中…';
+    $('askResult').innerHTML =
+      '<div class="card"><div class="skeleton"></div>' +
+      '<p class="hint">正在实时搜集财经资讯、研报与政策，请稍候…</p></div>';
+    api('/api/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: question })
+    }).then(function (d) {
+      renderAskResult(d);
+      $('btnAsk').disabled = false;
+      $('btnAsk').textContent = '提问';
+    }).catch(function (err) {
+      $('askResult').innerHTML = '<div class="empty"><strong>问答失败</strong>' + esc(err.message) + '</div>';
+      $('btnAsk').disabled = false;
+      $('btnAsk').textContent = '提问';
+    });
+  }
+
+  function renderAskResult(d) {
+    var kindLabel = d.kind === 'topic' ? ('主题 · ' + (d.topic || ''))
+      : (d.kind === 'fund' ? '基金' : '股票') + ' · ' + (d.name || d.code);
+    var modeLabel = d.mode === 'llm' ? ('大模型 ' + (d.model || '')) : '规则摘要';
+    var html =
+      '<div class="card ask-card">' +
+      '<div class="ask-head">' +
+      '<h2 class="ask-question">' + esc(d.question) + '</h2>' +
+      '<div class="ask-tags"><span class="tag-category">' + esc(kindLabel) + '</span>' +
+      '<span class="tag-source">' + esc(modeLabel) + '</span>' +
+      '<span class="tag-source">' + esc(d.collected_at || '') + '</span></div>' +
+      '</div>' +
+      '<div class="ask-answer">' + esc(d.answer || '').replace(/\n/g, '<br>') + '</div>' +
+      (d.error ? '<p class="hint">' + esc(d.error) + '</p>' : '') +
+      '<details class="glossary ask-evidence"><summary>查看采集到的依据材料（' +
+        ((d.evidence && d.evidence.news || []).length) + ' 条资讯 / ' +
+        ((d.evidence && d.evidence.reports || []).length) + ' 篇研报 / ' +
+        ((d.evidence && d.evidence.policies || []).length) + ' 条政策）</summary>' +
+        '<div class="ask-evidence-body">';
+    var ev = d.evidence || {};
+    if ((ev.news || []).length) {
+      html += '<h4>财经资讯</h4><ul class="ask-evidence-list">' +
+        ev.news.map(function (n) {
+          return '<li>' + (n.url
+            ? '<a href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(n.title) + '</a>'
+            : esc(n.title)) +
+            '<span class="ask-evidence-meta">' + esc(n.date || '') + ' · ' + esc(n.media || '') + '</span></li>';
+        }).join('') + '</ul>';
+    }
+    if ((ev.reports || []).length) {
+      html += '<h4>机构研报</h4><ul class="ask-evidence-list">' +
+        ev.reports.map(function (r) {
+          return '<li>' + (r.url
+            ? '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.title) + '</a>'
+            : esc(r.title)) +
+            '<span class="ask-evidence-meta">' + esc(r.date || '') + ' · ' + esc(r.org || '') +
+            ' · ' + esc(r.rating || '') + '</span></li>';
+        }).join('') + '</ul>';
+    }
+    if ((ev.policies || []).length) {
+      html += '<h4>相关政策</h4><ul class="ask-evidence-list">' +
+        ev.policies.map(function (p) {
+          return '<li>' + esc(p.title) +
+            '<span class="ask-evidence-meta">' + esc(p.date || '') + ' · 方向 ' +
+            esc((p.impact || {}).direction || '未标注') + '</span></li>';
+        }).join('') + '</ul>';
+    }
+    if ((ev.notes || []).length) {
+      html += '<p class="hint">采集备注：' + esc(ev.notes.join('；')) + '</p>';
+    }
+    html += '</div></details>' +
+      '<p class="hint">' + esc(d.disclaimer || '') + '</p>' +
+      '</div>';
+    $('askResult').innerHTML = html;
+  }
 
   // ================================================================ 榜单 / 政策 / 买入评估
 
