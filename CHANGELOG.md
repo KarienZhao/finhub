@@ -5,6 +5,26 @@
 
 ---
 
+## v0.6.2 · 2026-12-10 · 问答大模型默认切换为智谱 GLM
+
+提交：以 Git 标签 `v0.6.2` 为准（`git rev-parse v0.6.2` 可查看完整提交号）
+
+**改动文件**
+- `backend/app/core/config.py`、`.env.example`、`README.md`、`frontend/js/app.js`
+
+**变更**
+- 大模型默认值由 OpenAI 官方改为**智谱 GLM 免费版**：`LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4`、
+  `LLM_MODEL=glm-4.5-air`（含 2000 万 tokens 免费额度）。原因：OpenAI 官方 API 不支持中国大陆/港澳，
+  需海外手机号与国际信用卡；智谱国内直连、手机号注册 + 个人实名即可、无需信用卡，中文财经效果好。
+- 完全免费的快模可把 `LLM_MODEL` 换成 `glm-4.7-flash` / `glm-4-flash`（200K 上下文，1 并发）；
+  仍可用任何 OpenAI 兼容服务（改 BASE_URL / MODEL 即可，如 OpenAI 官方 + gpt-4o-mini）。
+- 前端引擎提示、README、.env.example 文案同步为智谱。
+
+用户操作：只需在仓库根目录 `.env` 填一行 `LLM_API_KEY=智谱Key`，重启服务即自动启用带因果推断的问答；
+未填则继续走规则摘要降级。密钥仅存本地，不入库。
+
+---
+
 ## v0.6.1 · 2026-12-10 · 问答接入 OpenAI 官方 + 结论/因果推断结构化展示
 
 提交：以 Git 标签 `v0.6.1` 为准（`git rev-parse v0.6.1` 可查看完整提交号）

@@ -1723,7 +1723,7 @@
     $('askModeHint').innerHTML = llm.configured
       ? '回答引擎：<strong>大模型 ' + esc(llm.model || '') + '</strong> · 基于实时采集材料给出结论与因果推断说明，推断均标注依据、不编造数据。'
       : '回答引擎：<strong>规则摘要</strong>（未配置大模型）· 汇总实时采集材料，仅列线索、不做因果推断。'
-        + ' 如需带因果推断的解读，可在本地 .env 配置 <code>LLM_API_KEY</code>（OpenAI 官方接口，不入库）。';
+        + ' 如需带因果推断的解读，可在本地 .env 配置 <code>LLM_API_KEY</code>（默认智谱 GLM 免费版，不入库）。';
   }
 
   function runAsk() {

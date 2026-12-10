@@ -57,14 +57,17 @@ class Settings:
         "TUSHARE_API_URL", "https://api.tushare.pro"
     ).rstrip("/")
 
-    # 大模型（可选，OpenAI 官方接口）：用于「智能问答」把采集到的信息组织成自然语言回答，
-    # 并给出「因果推断说明」。未配置 key 时自动降级为规则摘要，模块仍可用。
-    # key 只放本地 .env，绝不入库；国内网络如直连不通，可自行把 BASE_URL 改为兼容代理地址。
+    # 大模型（可选，默认智谱 GLM，OpenAI 兼容接口）：用于「智能问答」把采集到的信息
+    # 组织成自然语言回答，并给出「因果推断说明」。未配置 key 时自动降级为规则摘要，模块仍可用。
+    # 默认智谱免费版：国内直连、无需信用卡。glm-4.5-air 有 2000 万 tokens 免费额度、能力强；
+    # 完全免费的快模可换 glm-4.7-flash / glm-4-flash（200K 上下文，1 并发）。
+    # 也可用任何 OpenAI 兼容服务（OpenAI / DeepSeek / 通义等），改 BASE_URL 与 MODEL 即可。
+    # key 只放本地 .env，绝不入库。
     LLM_API_KEY: str = os.getenv("LLM_API_KEY", "").strip()
     LLM_BASE_URL: str = os.getenv(
-        "LLM_BASE_URL", "https://api.openai.com/v1"
+        "LLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4"
     ).rstrip("/")
-    LLM_MODEL: str = os.getenv("LLM_MODEL", "gpt-4o-mini")
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "glm-4.5-air")
     LLM_TIMEOUT: float = float(os.getenv("LLM_TIMEOUT", "60"))
 
     # 单次分析拉取的报表期数上限
