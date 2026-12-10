@@ -1721,9 +1721,9 @@
     var meta = state.meta || {};
     var llm = meta.llm || {};
     $('askModeHint').innerHTML = llm.configured
-      ? '回答引擎：<strong>大模型 ' + esc(llm.model || '') + '</strong> · 基于实时采集材料生成，不编造数据。'
-      : '回答引擎：<strong>规则摘要</strong>（未配置大模型）· 汇总实时采集材料，不做因果推断。'
-        + ' 如需自然语言解读，可在本地 .env 配置 <code>LLM_API_KEY</code>（不入库）。';
+      ? '回答引擎：<strong>大模型 ' + esc(llm.model || '') + '</strong> · 基于实时采集材料给出结论与因果推断说明，推断均标注依据、不编造数据。'
+      : '回答引擎：<strong>规则摘要</strong>（未配置大模型）· 汇总实时采集材料，仅列线索、不做因果推断。'
+        + ' 如需带因果推断的解读，可在本地 .env 配置 <code>LLM_API_KEY</code>（OpenAI 官方接口，不入库）。';
   }
 
   function runAsk() {
@@ -1753,6 +1753,24 @@
     var kindLabel = d.kind === 'topic' ? ('主题 · ' + (d.topic || ''))
       : (d.kind === 'fund' ? '基金' : '股票') + ' · ' + (d.name || d.code);
     var modeLabel = d.mode === 'llm' ? ('大模型 ' + (d.model || '')) : '规则摘要';
+    var confLabel = d.confidence ? (' · 信息充分度 ' + esc(d.confidence)) : '';
+
+    // 结论 + 因果推断说明（前置，紧随结论）
+    var conclusion = d.conclusion || d.answer || '';
+    var reasoning = d.reasoning || [];
+    var reasoningHtml = '';
+    if (reasoning.length) {
+      var items = reasoning.map(function (r) {
+        return '<li>' + esc(r).replace(/\n/g, '<br>') + '</li>';
+      }).join('');
+      var title = d.mode === 'llm' ? '因果推断说明' : '线索梳理（规则模式，未作因果推断）';
+      reasoningHtml =
+        '<div class="ask-reasoning">' +
+        '<h3 class="ask-reasoning__title">' + title + confLabel + '</h3>' +
+        '<ol class="ask-reasoning__list">' + items + '</ol>' +
+        '</div>';
+    }
+
     var html =
       '<div class="card ask-card">' +
       '<div class="ask-head">' +
@@ -1761,9 +1779,12 @@
       '<span class="tag-source">' + esc(modeLabel) + '</span>' +
       '<span class="tag-source">' + esc(d.collected_at || '') + '</span></div>' +
       '</div>' +
-      '<div class="ask-answer">' + esc(d.answer || '').replace(/\n/g, '<br>') + '</div>' +
+      '<div class="ask-section-label">结论</div>' +
+      '<div class="ask-answer">' + esc(conclusion).replace(/\n/g, '<br>') + '</div>' +
+      reasoningHtml +
+      (d.caveats ? '<p class="ask-caveats">' + esc(d.caveats).replace(/\n/g, '<br>') + '</p>' : '') +
       (d.error ? '<p class="hint">' + esc(d.error) + '</p>' : '') +
-      '<details class="glossary ask-evidence"><summary>查看采集到的依据材料（' +
+      '<details class="glossary ask-evidence" open><summary>采集到的依据材料（' +
         ((d.evidence && d.evidence.news || []).length) + ' 条资讯 / ' +
         ((d.evidence && d.evidence.reports || []).length) + ' 篇研报 / ' +
         ((d.evidence && d.evidence.policies || []).length) + ' 条政策）</summary>' +

@@ -5,6 +5,34 @@
 
 ---
 
+## v0.6.1 · 2026-12-10 · 问答接入 OpenAI 官方 + 结论/因果推断结构化展示
+
+提交：以 Git 标签 `v0.6.1` 为准（`git rev-parse v0.6.1` 可查看完整提交号）
+
+**改动文件**
+- `backend/app/core/config.py`、`backend/app/services/llm.py`、`backend/app/services/qa.py`
+- `frontend/js/app.js`、`frontend/css/app.css`、`.env.example`
+
+**变更**
+- 大模型默认切换为 OpenAI 官方接口（`https://api.openai.com/v1`，模型 `gpt-4o-mini`），
+  国内直连不通可自行在 `.env` 改 `LLM_BASE_URL` 为兼容代理；密钥仍只放本地 `.env`，不入库。
+- 模型输出改为结构化 JSON：`conclusion`（结论）+ `reasoning`（因果推断要点，逐条引用材料、
+  用「可能/或」措辞）+ `confidence`（信息充分度）+ `caveats`（不确定性）；解析失败自动回退纯文本。
+- 问答 API 新增 `conclusion/reasoning/confidence/caveats/structured` 字段，`answer` 保留兼容。
+- 无 key 时的规则模式也给出「结论 + 线索梳理」，明确标注未作因果推断，不再只堆砌标题。
+- 前端回答区重排为「结论」→「线索梳理/因果推断说明」→「依据材料（默认展开，资讯带原文链接）」，
+  推断说明前置、资讯可折叠，信息充分度与免责说明清晰呈现。
+
+**配置（本地 .env，不提交）**
+```
+LLM_API_KEY=sk-...        # OpenAI 官方密钥
+LLM_BASE_URL=https://api.openai.com/v1   # 可选，国内可改兼容代理
+LLM_MODEL=gpt-4o-mini     # 可选
+```
+未配置 `LLM_API_KEY` 时自动降级为规则摘要，模块仍可用。
+
+---
+
 ## v0.6.0 · 2026-12-10 · 智能问答模块（提问 → 搜集 → 混合回答）
 
 提交：以 Git 标签 `v0.6.0` 为准（`git rev-parse v0.6.0` 可查看完整提交号）

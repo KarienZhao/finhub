@@ -229,52 +229,58 @@ def _materials_text(question: str, kind: str, info: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _rule_answer(question: str, kind: str, info: dict[str, Any]) -> str:
-    """无大模型时的规则摘要：只陈述材料里有什么，不推测原因。"""
+def _rule_answer(question: str, kind: str, info: dict[str, Any]) -> dict[str, Any]:
+    """无大模型时的规则回答：结论 + 材料线索梳理（明确标注未作因果推断）。"""
     news = info.get("news") or []
     policies = info.get("policies") or []
     reports = info.get("reports") or []
     sentiment = info.get("news_sentiment") or {}
     direction = info.get("policy_direction") or {}
 
-    parts: list[str] = []
     if not news and not policies and not reports:
-        return (
-            "本次未采集到与该问题直接相关的财经资讯、研报或政策信息，暂时无法给出有依据的回答。"
-            "建议换一个更具体的关键词（如公司名、行业名、代码），或稍后再试。"
-        )
+        return {
+            "conclusion": "本次未采集到与该问题直接相关的财经资讯、研报或政策信息，暂时无法给出有依据的回答。",
+            "reasoning": [],
+            "confidence": "低",
+            "caveats": "建议换一个更具体的关键词（如公司名、行业名、代码），或稍后再试。",
+        }
 
-    lead = "根据本次实时采集到的公开信息："
-    if kind == "topic":
-        lead = f"围绕「{info.get('topic', '')}」，本次采集到的公开信息如下："
-    parts.append(lead)
-
-    if news:
-        parts.append(
-            f"· 财经资讯：共 {len(news)} 条，情绪{sentiment.get('label','中性')}"
-            f"（正向词 {sentiment.get('positive_hits',0)} 次 / 负向词 {sentiment.get('negative_hits',0)} 次）。"
-        )
-        for n in news[:5]:
-            parts.append(f"  - [{n.get('date','')}] {n.get('title','')}")
-    if policies:
-        parts.append(
-            f"· 相关政策：{len(policies)} 条，整体方向{direction.get('label','中性')}。"
-        )
-        for p in policies[:3]:
-            parts.append(f"  - [{p.get('date','')}] {p.get('title','')}")
-    if reports:
-        parts.append(f"· 机构研报：近一年 {len(reports)} 篇。")
-        for r in reports[:3]:
-            parts.append(f"  - [{r.get('date','')}] {r.get('org','')}：{r.get('title','')}")
-
-    parts.append("")
-    parts.append(
-        "说明：以上为材料汇总，未对涨跌原因作因果推断；新闻标题仅代表媒体观点，"
-        "请点击来源核实原文。当前使用规则摘要模式，配置大模型后可将材料组织成更完整的解读。"
+    subject = f"「{info.get('topic', '')}」" if kind == "topic" else f"{info.get('name','')}（{info.get('code','')}）"
+    conclusion = (
+        f"围绕{subject}，本次实时采集到 {len(news)} 条资讯、{len(reports)} 篇研报、"
+        f"{len(policies)} 条相关政策；资讯情绪{sentiment.get('label','中性')}，"
+        f"政策方向{direction.get('label','中性')}。以下为材料要点，供判断参考。"
     )
-    parts.append("以上内容仅为公开信息整理，不构成投资建议。")
-    return "\n".join(parts)
 
+    reasoning: list[str] = []
+    if news:
+        titles = "；".join(
+            f"[{n.get('date','')}] {n.get('title','')}" for n in news[:4]
+        )
+        reasoning.append(
+            f"财经资讯（情绪{sentiment.get('label','中性')}，正向词{sentiment.get('positive_hits',0)}/"
+            f"负向词{sentiment.get('negative_hits',0)}）：{titles}。"
+        )
+    if policies:
+        titles = "；".join(f"[{p.get('date','')}] {p.get('title','')}" for p in policies[:3])
+        reasoning.append(f"政策面（整体方向{direction.get('label','中性')}）：{titles}。")
+    if reports:
+        titles = "；".join(
+            f"[{r.get('date','')}] {r.get('org','')} {r.get('title','')}（评级{r.get('rating','')}）"
+            for r in reports[:3]
+        )
+        reasoning.append(f"机构研报：{titles}。")
+
+    caveats = (
+        "当前为规则摘要模式，以上仅按材料罗列线索、未作因果推断；新闻标题仅代表媒体观点，"
+        "请点击来源核实原文。配置大模型后可生成带因果推断的解读。以上仅为公开信息整理，不构成投资建议。"
+    )
+    return {
+        "conclusion": conclusion,
+        "reasoning": reasoning,
+        "confidence": "中" if (news and (policies or reports)) else "低",
+        "caveats": caveats,
+    }
 
 async def answer_question(question: str) -> dict[str, Any]:
     """问答主入口。返回结构化结果供 API 与前端渲染。"""
@@ -294,20 +300,39 @@ async def answer_question(question: str) -> dict[str, Any]:
 
     materials = _materials_text(question, kind, info)
     mode = "rule"
-    answer_text = ""
     model = ""
     error = ""
+    structured = False
+    result: dict[str, Any] = {}
+
     if llm.is_configured():
         try:
             result = await llm.answer(question, materials)
-            answer_text = result["text"]
             mode = "llm"
             model = result.get("model", "")
+            structured = result.get("structured", False)
         except Exception as exc:  # noqa: BLE001
             logger.warning("大模型回答失败，降级为规则摘要：%s", exc)
             error = f"大模型调用失败，已降级为规则摘要：{exc}"
-    if not answer_text:
-        answer_text = _rule_answer(question, kind, info)
+
+    if mode != "llm" or not result.get("conclusion"):
+        result = _rule_answer(question, kind, info)
+
+    conclusion = result.get("conclusion", "")
+    reasoning = result.get("reasoning") or []
+    confidence = result.get("confidence", "")
+    caveats = result.get("caveats", "")
+
+    # answer 保留旧的「结论 + 推断要点」纯文本，兼容旧前端；新前端用独立字段。
+    answer_parts = [conclusion]
+    if reasoning:
+        answer_parts.append("")
+        answer_parts.append("因果推断说明：")
+        answer_parts.extend("· " + r for r in reasoning)
+    if caveats:
+        answer_parts.append("")
+        answer_parts.append(caveats)
+    answer_text = "\n".join(answer_parts)
 
     return {
         "question": question,
@@ -318,6 +343,11 @@ async def answer_question(question: str) -> dict[str, Any]:
         "mode": mode,
         "model": model,
         "answer": answer_text,
+        "conclusion": conclusion,
+        "reasoning": reasoning,
+        "confidence": confidence,
+        "caveats": caveats,
+        "structured": structured,
         "error": error,
         "collected_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "evidence": {

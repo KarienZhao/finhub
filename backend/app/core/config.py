@@ -57,13 +57,14 @@ class Settings:
         "TUSHARE_API_URL", "https://api.tushare.pro"
     ).rstrip("/")
 
-    # 大模型（可选，OpenAI 兼容接口）：用于「智能问答」把采集到的信息组织成自然语言回答。
-    # 未配置 key 时自动降级为规则摘要，模块仍可用。token 只放本地 .env，不入库。
+    # 大模型（可选，OpenAI 官方接口）：用于「智能问答」把采集到的信息组织成自然语言回答，
+    # 并给出「因果推断说明」。未配置 key 时自动降级为规则摘要，模块仍可用。
+    # key 只放本地 .env，绝不入库；国内网络如直连不通，可自行把 BASE_URL 改为兼容代理地址。
     LLM_API_KEY: str = os.getenv("LLM_API_KEY", "").strip()
     LLM_BASE_URL: str = os.getenv(
-        "LLM_BASE_URL", "https://api.deepseek.com/v1"
+        "LLM_BASE_URL", "https://api.openai.com/v1"
     ).rstrip("/")
-    LLM_MODEL: str = os.getenv("LLM_MODEL", "deepseek-chat")
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "gpt-4o-mini")
     LLM_TIMEOUT: float = float(os.getenv("LLM_TIMEOUT", "60"))
 
     # 单次分析拉取的报表期数上限

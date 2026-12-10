@@ -1118,11 +1118,34 @@ button, input, select { font-family: inherit; }
 .ask-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .ask-question { margin: 0; font-size: 18px; font-weight: 600; color: var(--text); }
 .ask-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.ask-section-label {
+  margin: 16px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .5px;
+  color: var(--text-muted);
+}
 .ask-answer {
-  margin-top: 14px; padding: 16px 18px; line-height: 1.85;
+  margin-top: 4px; padding: 16px 18px; line-height: 1.85;
   font-size: 14px; color: var(--text);
   background: var(--bg); border: 1px solid var(--border);
+  border-left: 3px solid var(--primary, #165dff);
   border-radius: var(--radius); white-space: normal;
+}
+.ask-reasoning {
+  margin-top: 14px; padding: 14px 18px;
+  background: var(--surface-subtle, #f7f9fc); border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.ask-reasoning__title {
+  margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--text);
+}
+.ask-reasoning__list { margin: 0; padding-left: 20px; }
+.ask-reasoning__list li {
+  margin-bottom: 8px; font-size: 13px; line-height: 1.75; color: var(--text);
+}
+.ask-reasoning__list li:last-child { margin-bottom: 0; }
+.ask-caveats {
+  margin: 12px 0 0; padding: 10px 14px; font-size: 12px; line-height: 1.7;
+  color: var(--text-muted); background: var(--bg);
+  border: 1px dashed var(--border); border-radius: var(--radius-sm, 6px);
 }
 .ask-evidence { margin-top: 14px; }
 .ask-evidence-body { padding: 4px 0 12px; }
